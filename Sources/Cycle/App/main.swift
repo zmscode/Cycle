@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 // `Cycle --dump` prints what a session would show, then exits (no tap, no panel).
 if CommandLine.arguments.contains("--dump") {
@@ -38,6 +39,8 @@ MainActor.assumeIsolated {
 @MainActor
 enum Diagnostics {
 	static func dump() {
+		// Its own store: a dump reads `cycle.config` but runs no app.
+		let settings = Settings(store: ConfigStore(directory: ConfigStore.defaultDirectory))
 		let trusted = AXIsProcessTrusted()
 		let capture = CGPreflightScreenCaptureAccess()
 		print("accessibility trusted: \(trusted)  screen capture: \(capture)")
@@ -45,11 +48,8 @@ enum Diagnostics {
 		mru.start()
 		let start = Date()
 		let windows = WindowEnumerator.snapshot(
-			order: mru, includeWindowless: Settings.showWindowlessApps)
-		print(
-			String(
-				format: "snapshot: %d windows in %.0f ms", windows.count,
-				Date().timeIntervalSince(start) * 1000))
+			order: mru, includeWindowless: settings.showWindowlessApps)
+		print("snapshot: \(windows.count) windows in \(milliseconds(since: start)) ms")
 		for w in windows {
 			var flags: [String] = []
 			if w.isMinimized { flags.append("min") }
@@ -60,11 +60,13 @@ enum Diagnostics {
 			let size = "\(Int(w.bounds.width))x\(Int(w.bounds.height))"
 			let title = w.displayTitle.prefix(50)
 			print("  \(w.id)\t\(w.appName) — \(title)\t\(size)\t[\(flags.joined(separator: ","))]")
-			if !w.isWindowless { print("      capture: \(ThumbnailCache.inspect(w.id))") }
+			if !w.isWindowless {
+				print("      capture: \(ThumbnailCache.inspect(w.id, settings: settings))")
+			}
 		}
-		let cache = ThumbnailCache()
+		let cache = ThumbnailCache(settings: settings)
 		let ids = windows.filter { !$0.isWindowless }.map(\.id)
-		assert(!ids.contains(kCGNullWindowID), "every window with a picture has an ID")
+		precondition(!ids.contains(kCGNullWindowID), "every window with a picture has an ID")
 		var captured = 0
 		let captureStart = Date()
 		cache.capture(ids, best: false, maxAge: 0) { _, _ in captured += 1 }
@@ -72,10 +74,16 @@ enum Diagnostics {
 		while captured < ids.count, Date() < deadline {
 			RunLoop.main.run(until: Date().addingTimeInterval(0.02))
 		}
-		assert(captured <= ids.count, "each window is captured at most once")
+		precondition(captured <= ids.count, "each window is captured at most once")
 		print(
-			String(
-				format: "captured %d/%d thumbnails in %.0f ms", captured, ids.count,
-				Date().timeIntervalSince(captureStart) * 1000))
+			"captured \(captured)/\(ids.count) thumbnails in"
+				+ " \(milliseconds(since: captureStart)) ms")
 	}
+}
+
+/// Whole milliseconds since `start`, for the timing lines `--dump` prints.
+private func milliseconds(since start: Date) -> Int {
+	let elapsed = Date().timeIntervalSince(start)
+	precondition(elapsed >= 0, "the clock doesn't run backwards within a dump")
+	return Int((elapsed * 1000).rounded())
 }

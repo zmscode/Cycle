@@ -1,8 +1,11 @@
+import CycleCore
 import SwiftUI
 
 /// The overlay's content: the tiling board, and the dragged window under the pointer.
 struct TilingOverlayView: View {
 	let state: SwitcherState
+	/// Windows let go where they couldn't land have faded out (by the drop's serial).
+	var onEvaporated: (Int) -> Void = { _ in }
 
 	@Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -28,7 +31,8 @@ struct TilingOverlayView: View {
 					windows: evaporating.windowIDs.compactMap { id in
 						state.windows.first { $0.id == id }
 					},
-					images: state.images
+					images: state.images,
+					onGone: { onEvaporated(evaporating.serial) }
 				)
 				.id(evaporating.serial)
 				.position(evaporating.point)
@@ -36,6 +40,7 @@ struct TilingOverlayView: View {
 		}
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 		.environment(\.colorScheme, .dark)
+		.environment(\.showsPreviews, state.showsPreviews)
 	}
 
 	/// Centred on the pointer while carried; aside, its top-left corner just below and
@@ -46,8 +51,8 @@ struct TilingOverlayView: View {
 		else { return drag.pointer }
 		let size = DraggedWindowGhost.size(of: window, isOverTarget: true)
 		let gap = Theme.Tiling.ghostAsideGap
-		assert(gap >= 0, "the ghost sits beside the pointer, not under it")
-		assert(size.width > 0, "the ghost has a size")
+		precondition(gap >= 0, "the ghost sits beside the pointer, not under it")
+		precondition(size.width > 0, "the ghost has a size")
 		return CGPoint(
 			x: drag.pointer.x + gap + size.width / 2, y: drag.pointer.y + gap + size.height / 2)
 	}

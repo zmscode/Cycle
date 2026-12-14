@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A keycap with what the key does beside it.

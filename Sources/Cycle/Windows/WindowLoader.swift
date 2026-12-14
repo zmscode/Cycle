@@ -1,3 +1,4 @@
+import CycleCore
 import Foundation
 
 /// Loads window snapshots on a background queue, one at a time. Requests that arrive while
@@ -14,7 +15,7 @@ final class WindowLoader {
 	) {
 		waiters.append(completion)
 		guard !isLoading else { return }
-		assert(waiters.count == 1, "with no load running, nobody else is waiting")
+		precondition(waiters.count == 1, "with no load running, nobody else is waiting")
 		isLoading = true
 		queue.async { [weak self] in
 			let snapshot = WindowEnumerator.collect(includeWindowless: includeWindowless)
@@ -22,14 +23,14 @@ final class WindowLoader {
 				MainActor.assumeIsolated { self?.deliver(snapshot) }
 			}
 		}
-		assert(isLoading, "the load is under way")
+		precondition(isLoading, "the load is under way")
 	}
 
 	private func deliver(_ snapshot: WindowEnumerator.Snapshot) {
-		assert(isLoading, "a delivery answers a load")
+		precondition(isLoading, "a delivery answers a load")
 		isLoading = false
 		let waiting = waiters
-		assert(!waiting.isEmpty, "every load has someone waiting")
+		precondition(!waiting.isEmpty, "every load has someone waiting")
 		waiters = []
 		waiting.forEach { $0(snapshot) }
 	}

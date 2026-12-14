@@ -1,16 +1,18 @@
 import AppKit
 import ApplicationServices
+import CycleCore
 
 /// Most-recently-used window order — DockDoor's `lastInteractionTime` and its
 /// "Switcher Last Focused Time" sort. Watches app activation and each app's
 /// focused-window changes through AX observers.
+@MainActor
 final class MRUTracker {
 	private var lastUse: [CGWindowID: TimeInterval] = [:]
 	private var observers: [pid_t: AXObserver] = [:]
 	private var workspaceTokens: [NSObjectProtocol] = []
 
 	func start() {
-		assert(workspaceTokens.isEmpty, "the tracker starts once")
+		precondition(workspaceTokens.isEmpty, "the tracker starts once")
 		let center = NSWorkspace.shared.notificationCenter
 		workspaceTokens.append(
 			center.addObserver(
@@ -20,8 +22,10 @@ final class MRUTracker {
 					let app = note.userInfo?[NSWorkspace.applicationUserInfoKey]
 						as? NSRunningApplication
 				else { return }
-				self?.observe(app)
-				self?.touchFocusedWindow(of: app.processIdentifier)
+				MainActor.assumeIsolated {
+					self?.observe(app)
+					self?.touchFocusedWindow(of: app.processIdentifier)
+				}
 			})
 		workspaceTokens.append(
 			center.addObserver(
@@ -31,7 +35,7 @@ final class MRUTracker {
 					let app = note.userInfo?[NSWorkspace.applicationUserInfoKey]
 						as? NSRunningApplication
 				else { return }
-				self?.observe(app)
+				MainActor.assumeIsolated { self?.observe(app) }
 			})
 		workspaceTokens.append(
 			center.addObserver(
@@ -42,9 +46,10 @@ final class MRUTracker {
 					let app = note.userInfo?[NSWorkspace.applicationUserInfoKey]
 						as? NSRunningApplication
 				else { return }
-				self?.unobserve(app.processIdentifier)
+				let pid = app.processIdentifier
+				MainActor.assumeIsolated { self?.unobserve(pid) }
 			})
-		assert(workspaceTokens.count == 3, "activation, launch and quit are watched")
+		precondition(workspaceTokens.count == 3, "activation, launch and quit are watched")
 		let apps = NSWorkspace.shared.runningApplications
 		for app in apps where app.activationPolicy == .regular {
 			observe(app)
@@ -58,7 +63,8 @@ final class MRUTracker {
 			guard let wid = entry[kCGWindowNumber as String] as? CGWindowID else { continue }
 			lastUse[wid] = now - Double(i) * 0.001 - 1
 		}
-		assert(lastUse.values.allSatisfy { $0 < now }, "seeded uses are older than any real one")
+		precondition(
+			lastUse.values.allSatisfy { $0 < now }, "seeded uses are older than any real one")
 	}
 
 	/// Counts the frontmost app's focused window as just used. A session starts from the
@@ -66,9 +72,9 @@ final class MRUTracker {
 	/// its app was already active).
 	func touchFrontmost() {
 		guard let app = NSWorkspace.shared.frontmostApplication,
-			app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+			app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+			app.processIdentifier > 0
 		else { return }
-		assert(app.processIdentifier > 0, "the frontmost app is running")
 		touchFocusedWindow(of: app.processIdentifier)
 	}
 
@@ -90,49 +96,58 @@ final class MRUTracker {
 				return (zOrder[a.id] ?? .max) < (zOrder[b.id] ?? .max)
 			}
 		}
-		assert(sorted.count == windows.count, "sorting keeps every window")
+		precondition(sorted.count == windows.count, "sorting keeps every window")
 		let tail = sorted.drop { !$0.isWindowless }
-		assert(tail.allSatisfy(\.isWindowless), "windowless apps come last")
+		precondition(tail.allSatisfy(\.isWindowless), "windowless apps come last")
 		return sorted
 	}
 
 	private func touchFocusedWindow(of pid: pid_t) {
 		precondition(pid > 0, "only a running app has a focused window")
 		let app = AXUIElementCreateApplication(pid)
-		AXUIElementSetMessagingTimeout(app, 0.1)
+		app.setTimeout(0.1)
 		guard let window: AXUIElement = app.attribute(kAXFocusedWindowAttribute) else { return }
 		var wid: CGWindowID = 0
-		if _AXUIElementGetWindow(window, &wid) == .success, wid != 0 { touch(wid) }
-		assert(wid == 0 || lastUse[wid] != nil, "a focused window counts as used")
+		// P9 exception: the SPI writes the window's ID into a local.
+		if unsafe _AXUIElementGetWindow(window, &wid) == .success, wid != 0 { touch(wid) }
+		precondition(wid == 0 || lastUse[wid] != nil, "a focused window counts as used")
 	}
 
 	private func observe(_ app: NSRunningApplication) {
 		let pid = app.processIdentifier
-		assert(pid > 0, "only a running app is observed")
-		guard observers[pid] == nil, pid != ProcessInfo.processInfo.processIdentifier else {
+		// An app that has already quit reports -1.
+		guard pid > 0, observers[pid] == nil, pid != ProcessInfo.processInfo.processIdentifier
+		else {
 			return
 		}
 		var observer: AXObserver?
 		let callback: AXObserverCallback = { _, element, _, refcon in
-			guard let refcon else { return }
-			let tracker = Unmanaged<MRUTracker>.fromOpaque(refcon).takeUnretainedValue()
+			guard let refcon = unsafe refcon else { return }
+			// P9 exception: the refcon is this tracker, passed unretained below; the tracker
+			// lives as long as Cycle and removes its observers before it goes.
+			let tracker = unsafe Unmanaged<MRUTracker>.fromOpaque(refcon).takeUnretainedValue()
 			var wid: CGWindowID = 0
 			var target = element
 			// App-level notifications hand us the app; resolve its focused window.
 			if let focused: AXUIElement = element.attribute(kAXFocusedWindowAttribute) {
 				target = focused
 			}
-			if _AXUIElementGetWindow(target, &wid) == .success, wid != 0 { tracker.touch(wid) }
+			if unsafe _AXUIElementGetWindow(target, &wid) == .success, wid != 0 {
+				tracker.touch(wid)
+			}
 		}
-		guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return }
+		// P9 exception: the AX observer API takes a C callback, whose context is a raw pointer.
+		guard unsafe AXObserverCreate(pid, callback, &observer) == .success, let observer else {
+			return
+		}
 		let element = AXUIElementCreateApplication(pid)
-		let refcon = Unmanaged.passUnretained(self).toOpaque()
+		let refcon = unsafe Unmanaged.passUnretained(self).toOpaque()
 		for name in [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification] {
-			AXObserverAddNotification(observer, element, name as CFString, refcon)
+			unsafe observer.add(name, on: element, refcon: refcon)
 		}
 		CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
 		observers[pid] = observer
-		assert(observers.keys.allSatisfy { $0 != getpid() }, "Cycle never watches itself")
+		precondition(observers.keys.allSatisfy { $0 != getpid() }, "Cycle never watches itself")
 	}
 
 	private func unobserve(_ pid: pid_t) {

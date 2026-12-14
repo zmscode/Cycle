@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A half-width Control Center toggle: a round icon (white when on), title and state.

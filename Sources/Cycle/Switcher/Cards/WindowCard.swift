@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// One window: a header row (controls, app icon, title) over its preview, which is
@@ -22,7 +23,7 @@ struct WindowCard: View {
 
 	var body: some View {
 		Group {
-			if Settings.showPreviews {
+			if controller.settings.showPreviews {
 				previewCard
 			} else {
 				WindowIconCard(
@@ -54,8 +55,8 @@ struct WindowCard: View {
 
 	/// The header row (controls, icon, title) over the window's preview.
 	private var previewCard: some View {
-		assert(thumbSize.width <= slot.width + 1, "the preview fits the slot it's centred in")
-		assert(slot.width <= cardSize.width, "the slot is inside the card")
+		precondition(thumbSize.width <= slot.width + 1, "the preview fits the slot it's centred in")
+		precondition(slot.width <= cardSize.width, "the slot is inside the card")
 		return VStack(spacing: Theme.Card.labelGap) {
 			WindowCardHeader(
 				window: window, isActive: isSelected || isHovering, isSelected: isSelected,

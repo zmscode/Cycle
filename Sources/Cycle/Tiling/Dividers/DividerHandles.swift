@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 import RiftCore
 
 /// Hears drags and double-clicks on any of a set's grips.
@@ -33,7 +34,7 @@ final class DividerHandles {
 			panels[id] = nil
 			items[id] = nil
 		}
-		assert(keep.count == newItems.count, "each split has one grip")
+		precondition(keep.count == newItems.count, "each split has one grip")
 		for item in newItems {
 			let panel = panels[item.splitID] ?? makePanel()
 			panels[item.splitID] = panel
@@ -46,7 +47,7 @@ final class DividerHandles {
 				panel.orderFrontRegardless()
 			}
 		}
-		assert(panels.count == items.count, "every grip has its item")
+		precondition(panels.count == items.count, "every grip has its item")
 	}
 
 	func hideAll() {

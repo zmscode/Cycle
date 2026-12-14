@@ -1,4 +1,5 @@
 import CoreGraphics
+import CycleCore
 import Foundation
 import RiftCore
 

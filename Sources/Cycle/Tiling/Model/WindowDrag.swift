@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 import RiftCore
 
 /// A window being dragged from the switcher toward the tiling board.
@@ -84,8 +85,8 @@ struct WindowDrag {
 		let kept = Set(preview.paneIDs)
 		let tiled = (board.layout?.paneIDs ?? []).filter { !TilingSlot.isPlaceholder($0) }
 		let left = tiled.filter { !kept.contains($0) }.count
-		assert(left <= tiled.count, "only tiled windows can be left out")
-		assert(!kept.isEmpty, "a preview tiles at least one window")
+		precondition(left <= tiled.count, "only tiled windows can be left out")
+		precondition(!kept.isEmpty, "a preview tiles at least one window")
 		return left
 	}
 }

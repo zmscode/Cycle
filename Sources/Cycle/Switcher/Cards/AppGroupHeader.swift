@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A group's large app icon and name, with its window count as a pill on the right.

@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The window's picture, filling the frame and keeping the top (title bar, toolbar) in
@@ -7,6 +8,8 @@ struct WindowThumbnail: View {
 	let image: NSImage?
 	let size: CGSize
 	let isSelected: Bool
+
+	@Environment(\.showsPreviews) private var showsPreviews
 
 	private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Theme.Card.thumbRadius) }
 	private var isDimmed: Bool { window.isMinimized || window.isAppHidden }
@@ -28,7 +31,7 @@ struct WindowThumbnail: View {
 					.resizable()
 					.aspectRatio(contentMode: .fit)
 					// Larger with previews off, where the icon is the whole picture.
-					.frame(width: min(size.height * (Settings.showPreviews ? 0.55 : 0.72), 84))
+					.frame(width: min(size.height * (showsPreviews ? 0.55 : 0.72), 84))
 					.opacity(isDimmed ? 0.55 : 1)
 					.accessibilityHidden(true)
 			}
@@ -46,4 +49,9 @@ struct WindowThumbnail: View {
 		}
 		.shadow(color: .black.opacity(isSelected ? 0.35 : 0.2), radius: isSelected ? 8 : 4, y: 3)
 	}
+}
+
+extension EnvironmentValues {
+	/// The Previews setting, for cards that size their app icon by it.
+	@Entry var showsPreviews = true
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// How windows glide into place: off when the setting is off or Reduce Motion is on.
 struct WindowAnimation: Sendable {
@@ -6,13 +7,13 @@ struct WindowAnimation: Sendable {
 
 	/// The animation the settings ask for right now, or nil for none.
 	@MainActor
-	static var current: WindowAnimation? {
-		guard Settings.tilingAnimates,
+	static func current(_ settings: Settings) -> WindowAnimation? {
+		guard settings.tilingAnimates,
 			!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 		else { return nil }
-		let duration = Settings.tilingAnimationDuration
-		assert(duration >= 0, "an animation never runs backwards")
-		assert(duration.isFinite, "an animation ends")
+		let duration = settings.tilingAnimationDuration
+		precondition(duration >= 0, "an animation never runs backwards")
+		precondition(duration.isFinite, "an animation ends")
 		return WindowAnimation(duration: duration)
 	}
 

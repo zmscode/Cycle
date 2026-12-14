@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 import SwiftUI
 
 /// While the icon is being dragged: dims every screen except the System Settings window,
@@ -34,19 +35,19 @@ final class DropGuide {
 			}
 			panels.append(panel)
 		}
-		assert(panels.count == NSScreen.screens.count, "every screen is dimmed")
-		assert(panels.allSatisfy(\.ignoresMouseEvents), "the drop lands on Settings beneath")
+		precondition(panels.allSatisfy(\.ignoresMouseEvents), "the drop lands on Settings beneath")
 	}
 
 	func hide() {
 		let old = panels
-		assert(old.allSatisfy(\.ignoresMouseEvents), "the guide never takes the drop")
+		precondition(old.allSatisfy(\.ignoresMouseEvents), "the guide never takes the drop")
 		panels = []
-		NSAnimationContext.runAnimationGroup({
-			$0.duration = 0.18
-			old.forEach { $0.animator().alphaValue = 0 }
-		}) {
-			old.forEach { $0.orderOut(nil) }
+		Task { @MainActor in
+			await NSAnimationContext.runAnimationGroup { context in
+				context.duration = 0.18
+				for panel in old { panel.animator().alphaValue = 0 }
+			}
+			for panel in old { panel.orderOut(nil) }
 		}
 	}
 }

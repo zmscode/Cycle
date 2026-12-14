@@ -1,3 +1,5 @@
+import CycleCore
+
 /// How a window is drawn on the tiling board.
 enum BoardTileRole {
 	/// Tiled and staying put (or being moved aside by the drop).

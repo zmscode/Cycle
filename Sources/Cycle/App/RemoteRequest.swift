@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// Requests a second copy of Cycle hands to the one already running (from the `cycle`
 /// command line), so there's only ever one Cycle: open settings, apply a workspace.
@@ -13,12 +14,12 @@ enum RemoteRequest {
 			withBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.zms.Cycle"
 		).filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
 		guard !others.isEmpty else { return }
-		assert(others.allSatisfy { !$0.isTerminated }, "only running copies are asked")
+		precondition(others.allSatisfy { !$0.isTerminated }, "only running copies are asked")
 		let center = DistributedNotificationCenter.default()
 		if let index = arguments.firstIndex(of: "--workspace"),
 			arguments.indices.contains(index + 1)
 		{
-			assert(index + 1 < arguments.count, "the workspace's name follows the flag")
+			precondition(index + 1 < arguments.count, "the workspace's name follows the flag")
 			center.postNotificationName(
 				applyWorkspace, object: arguments[index + 1], userInfo: nil,
 				deliverImmediately: true)

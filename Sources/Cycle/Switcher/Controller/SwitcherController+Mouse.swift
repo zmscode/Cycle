@@ -1,11 +1,12 @@
 import AppKit
+import CycleCore
 
 /// Hover and clicks from the panel's cards.
 extension SwitcherController {
 	/// Hover only selects once the pointer has actually moved since the panel appeared,
 	/// so a resting pointer doesn't steal the keyboard selection.
 	func hover(_ id: CGWindowID) {
-		assert(id != 0, "window 0 means no window")
+		precondition(id != 0, "window 0 means no window")
 		pointerWindowID = id
 		// Mid-drag the highlight stays on the dragged window.
 		guard state.drag == nil else { return }
@@ -18,7 +19,7 @@ extension SwitcherController {
 			mouseSelectionInitialLocation = nil
 			state.selectedID = id
 		}
-		assert(pointerWindowID == id, "the pointer is over the hovered card")
+		precondition(pointerWindowID == id, "the pointer is over the hovered card")
 	}
 
 	func hoverEnded(_ id: CGWindowID) {
@@ -30,9 +31,9 @@ extension SwitcherController {
 			ignoresNextClick = false
 			return
 		}
-		assert(id != 0, "window 0 means no window")
+		precondition(id != 0, "window 0 means no window")
 		state.selectedID = id
 		commit()
-		assert(phase != .active, "a click ends the session")
+		precondition(phase != .active, "a click ends the session")
 	}
 }

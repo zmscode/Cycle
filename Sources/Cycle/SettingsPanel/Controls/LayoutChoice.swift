@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// One layout option: a round control with the layout's symbol, and its name below.

@@ -1,39 +1,107 @@
+// P9 exception (this file): the AX C API reads into and out of caller memory through
+// pointers. Each pointer is to a local for the length of one call; the observer's refcon
+// is the caller's to keep alive (see TiledWindowWatcher and MRUTracker).
 import ApplicationServices
+import CycleCore
+import os
 
 extension AXUIElement {
 	func attribute<T>(_ name: String) -> T? {
 		precondition(name.hasPrefix("AX"), "accessibility attributes are named AX…")
 		var value: CFTypeRef?
-		guard AXUIElementCopyAttributeValue(self, name as CFString, &value) == .success else {
+		guard unsafe AXUIElementCopyAttributeValue(self, name as CFString, &value) == .success
+		else {
 			return nil
 		}
-		assert(value != nil, "a successful read returns a value")
+		// Another app answers: a success can still carry no value, or the wrong type.
 		return value as? T
 	}
 
 	func pointAttribute(_ name: String) -> CGPoint? {
 		precondition(name.hasPrefix("AX"), "accessibility attributes are named AX…")
 		var value: CFTypeRef?
-		guard AXUIElementCopyAttributeValue(self, name as CFString, &value) == .success,
+		guard unsafe AXUIElementCopyAttributeValue(self, name as CFString, &value) == .success,
 			let value, CFGetTypeID(value) == AXValueGetTypeID()
 		else { return nil }
 		var point = CGPoint.zero
-		// R7 exception: the guard matched the type ID to `AXValueGetTypeID()`.
-		let read = AXValueGetValue(value as! AXValue, .cgPoint, &point)
-		assert(!read || point.x.isFinite, "a position is a point on screen")
-		return read ? point : nil
+		// P7 exception: the guard matched the type ID to `AXValueGetTypeID()`.
+		// swift-format-ignore: NeverForceUnwrap
+		let read = unsafe AXValueGetValue(value as! AXValue, .cgPoint, &point)
+		// Another app answers: a NaN or infinite position is refused, not trusted.
+		guard read, point.x.isFinite, point.y.isFinite else { return nil }
+		return point
 	}
 
 	func sizeAttribute(_ name: String) -> CGSize? {
 		precondition(name.hasPrefix("AX"), "accessibility attributes are named AX…")
 		var value: CFTypeRef?
-		guard AXUIElementCopyAttributeValue(self, name as CFString, &value) == .success,
+		guard unsafe AXUIElementCopyAttributeValue(self, name as CFString, &value) == .success,
 			let value, CFGetTypeID(value) == AXValueGetTypeID()
 		else { return nil }
 		var size = CGSize.zero
-		// R7 exception: the guard matched the type ID to `AXValueGetTypeID()`.
-		let read = AXValueGetValue(value as! AXValue, .cgSize, &size)
-		assert(!read || size.width.isFinite, "a size is a number of points")
-		return read ? size : nil
+		// P7 exception: the guard matched the type ID to `AXValueGetTypeID()`.
+		// swift-format-ignore: NeverForceUnwrap
+		let read = unsafe AXValueGetValue(value as! AXValue, .cgSize, &size)
+		// Another app answers: a size that isn't a finite, non-negative number is refused.
+		guard read, size.width.isFinite, size.height.isFinite, size.width >= 0, size.height >= 0
+		else { return nil }
+		return size
+	}
+}
+
+/// Writes to other apps through Accessibility. Each returns whether it worked and logs why
+/// when it didn't: an app may refuse, hang past the timeout, or have quit, and the caller
+/// carries on either way, but the failure is never silent.
+extension AXUIElement {
+	@discardableResult
+	func set(_ name: String, to value: CFTypeRef) -> Bool {
+		precondition(name.hasPrefix("AX"), "accessibility attributes are named AX…")
+		let result = AXUIElementSetAttributeValue(self, name as CFString, value)
+		guard result == .success else {
+			Logger.cycle.debug("setting \(name) failed: AXError \(result.rawValue)")
+			return false
+		}
+		return true
+	}
+
+	@discardableResult
+	func perform(_ action: String) -> Bool {
+		precondition(action.hasPrefix("AX"), "accessibility actions are named AX…")
+		let result = AXUIElementPerformAction(self, action as CFString)
+		guard result == .success else {
+			Logger.cycle.debug("\(action) failed: AXError \(result.rawValue)")
+			return false
+		}
+		return true
+	}
+
+	/// How long a message to this element's app may take before giving up.
+	func setTimeout(_ seconds: Float) {
+		precondition(seconds > 0, "a zero timeout means the six-second default")
+		let result = AXUIElementSetMessagingTimeout(self, seconds)
+		if result != .success {
+			Logger.cycle.debug("setting a timeout failed: AXError \(result.rawValue)")
+		}
+	}
+}
+
+extension AXObserver {
+	/// Listens for `name` on `element`. Already listening counts as success.
+	@discardableResult
+	func add(_ name: String, on element: AXUIElement, refcon: UnsafeMutableRawPointer?) -> Bool {
+		let result = unsafe AXObserverAddNotification(self, element, name as CFString, refcon)
+		guard result == .success || result == .notificationAlreadyRegistered else {
+			Logger.cycle.debug("observing \(name) failed: AXError \(result.rawValue)")
+			return false
+		}
+		return true
+	}
+
+	/// Stops listening for `name`. An element that has already gone counts as success.
+	func remove(_ name: String, on element: AXUIElement) {
+		let result = AXObserverRemoveNotification(self, element, name as CFString)
+		if result != .success, result != .invalidUIElement, result != .notificationNotRegistered {
+			Logger.cycle.debug("unobserving \(name) failed: AXError \(result.rawValue)")
+		}
 	}
 }

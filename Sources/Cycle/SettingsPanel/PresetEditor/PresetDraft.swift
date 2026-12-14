@@ -1,4 +1,5 @@
 import CoreGraphics
+import CycleCore
 import Foundation
 import RiftCore
 
@@ -25,8 +26,8 @@ struct PresetDraft: Equatable {
 		self.layout = layout
 		isNew = true
 		replacing = nil
-		assert(slotCount <= Self.maximumSlots, "a preset starts within the slot limit")
-		assert(!id.isEmpty, "a new preset has an ID")
+		precondition(slotCount <= Self.maximumSlots, "a preset starts within the slot limit")
+		precondition(!id.isEmpty, "a new preset has an ID")
 	}
 
 	/// A custom copy of a built-in preset, to change its proportions.
@@ -36,8 +37,8 @@ struct PresetDraft: Equatable {
 		layout = preset.layout(mainShare: mainShare)
 		isNew = true
 		replacing = preset.rawValue
-		assert(replacing != id, "the copy is a new preset")
-		assert(slotCount <= Self.maximumSlots, "a built-in fits the slot limit")
+		precondition(replacing != id, "the copy is a new preset")
+		precondition(slotCount <= Self.maximumSlots, "a built-in fits the slot limit")
 	}
 
 	init(editing preset: CustomPreset) {
@@ -46,8 +47,8 @@ struct PresetDraft: Equatable {
 		layout = preset.layout
 		isNew = false
 		replacing = nil
-		assert(!id.isEmpty, "a saved preset has an ID")
-		assert(slotCount >= 1, "a preset has at least one slot")
+		precondition(!id.isEmpty, "a saved preset has an ID")
+		precondition(slotCount >= 1, "a preset has at least one slot")
 	}
 
 	var slotCount: Int { layout.paneIDs.count }
@@ -62,7 +63,7 @@ struct PresetDraft: Equatable {
 		layout =
 			layout.splitting(slot, with: new, edge: axis == .horizontal ? .right : .bottom)
 			?? layout
-		assert(slotCount <= Self.maximumSlots, "splitting stops at the slot limit")
+		precondition(slotCount <= Self.maximumSlots, "splitting stops at the slot limit")
 	}
 
 	mutating func remove(_ slot: Int) {
@@ -91,9 +92,9 @@ struct PresetDraft: Equatable {
 			abs(a.value.minY - b.value.minY) > 1
 				? a.value.minY < b.value.minY : a.value.minX < b.value.minX
 		}.map(\.key)
-		assert(order.count == slotCount, "every slot has a frame")
+		precondition(order.count == slotCount, "every slot has a frame")
 		let number = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
-		assert(Set(number.values) == Set(0..<slotCount), "slots are numbered 0, 1, 2…")
+		precondition(Set(number.values) == Set(0..<slotCount), "slots are numbered 0, 1, 2…")
 		let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
 		return CustomPreset(
 			id: id, name: trimmed.isEmpty ? "Custom" : trimmed,

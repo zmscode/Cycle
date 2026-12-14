@@ -1,3 +1,4 @@
+import CycleCore
 import RiftCore
 import SwiftUI
 
@@ -27,23 +28,24 @@ struct TilingTile: View {
 							guard let current = draft, current.id == new.id else { return }
 							draft = new
 						},
-						currentLayout: currentLayout(), onSave: save, onCancel: closeEditor,
+						currentLayout: currentLayout(), mainShare: settings.tilingMainShare,
+						onSave: save, onCancel: closeEditor,
 						onDelete: delete,
 						onEditingText: { settings.isEditingText = $0 }
 					)
-					.transition(.opacity.combined(with: .scale(scale: 0.97)))
+					.transition(OpacityTransition().combined(with: ScaleTransition(0.97)))
 				} else {
 					options
 						.transition(.opacity)
 				}
 			}
 		}
-		.onChange(of: draft == nil) { DispatchQueue.main.async(execute: onResize) }
+		.onChange(of: draft == nil) { Task { @MainActor in onResize() } }
 	}
 
 	private var options: some View {
-		assert(draft == nil, "the options show while no preset is being edited")
-		assert(settings.tilingMainShare > 0, "the main window takes some of the screen")
+		precondition(draft == nil, "the options show while no preset is being edited")
+		precondition(settings.tilingMainShare > 0, "the main window takes some of the screen")
 		return VStack(alignment: .leading, spacing: 10) {
 			Text("Tiling").font(.callout.bold())
 			LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 8) {
@@ -86,20 +88,20 @@ struct TilingTile: View {
 	private func newPreset() {
 		let number = settings.tilingCustomPresets.count + 1
 		let layout = BuiltinPreset.halves.layout(mainShare: 0.5)
-		assert(layout.paneIDs.count == 2, "a new preset starts as halves")
+		precondition(layout.paneIDs.count == 2, "a new preset starts as halves")
 		openEditor(PresetDraft(startingWith: layout, name: "Custom \(number)"))
-		assert(draft?.isNew ?? false, "the editor opens on the new preset")
+		precondition(draft?.isNew ?? false, "the editor opens on the new preset")
 	}
 
 	private func edit(_ preset: TilingPreset) {
-		assert(!preset.id.isEmpty, "a preset on the board has an ID")
+		precondition(!preset.id.isEmpty, "a preset on the board has an ID")
 		if case .builtin(let builtin) = preset.shape {
 			return openEditor(PresetDraft(adjusting: builtin, mainShare: settings.tilingMainShare))
 		}
 		guard let custom = settings.tilingCustomPresets.first(where: { $0.id == preset.id }) else {
 			return
 		}
-		assert(preset.isCustom, "only custom presets are edited in place")
+		precondition(preset.isCustom, "only custom presets are edited in place")
 		openEditor(PresetDraft(editing: custom))
 	}
 
@@ -130,17 +132,17 @@ struct TilingTile: View {
 			shown.append(preset.id)
 		}
 		settings.tilingPresets = shown.compactMap { TilingPreset.named($0, customs: customs) }
-		assert(settings.tilingCustomPresets.contains(preset), "the preset is saved")
-		assert(Set(shown).count == shown.count, "each preset is shown once")
+		precondition(settings.tilingCustomPresets.contains(preset), "the preset is saved")
+		precondition(Set(shown).count == shown.count, "each preset is shown once")
 		closeEditor()
 	}
 
 	private func delete() {
 		guard let draft else { return }
-		assert(!draft.isNew, "only a saved preset can be deleted")
+		precondition(!draft.isNew, "only a saved preset can be deleted")
 		settings.tilingCustomPresets.removeAll { $0.id == draft.id }
 		settings.tilingPresets.removeAll { $0.id == draft.id }
-		assert(!settings.tilingPresets.contains { $0.id == draft.id }, "it's off the board")
+		precondition(!settings.tilingPresets.contains { $0.id == draft.id }, "it's off the board")
 		closeEditor()
 	}
 
@@ -160,8 +162,8 @@ struct TilingTile: View {
 			let shown = Set(presets)
 			presets = all.filter(shown.contains)
 		}
-		assert(abs(presets.count - count) == 1, "a toggle shows or hides one preset")
-		assert(Set(presets).count == presets.count, "each preset is shown once")
+		precondition(abs(presets.count - count) == 1, "a toggle shows or hides one preset")
+		precondition(Set(presets).count == presets.count, "each preset is shown once")
 		settings.tilingPresets = presets
 	}
 

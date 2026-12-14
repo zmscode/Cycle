@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 import RiftCore
 
 /// Undo: each drop, preset and divider drag remembers the layout from before, and undo
@@ -23,8 +24,8 @@ extension TilingCoordinator {
 	/// return to their places. Calls `done` with what was undone, or nil with nothing to undo.
 	func undo(done: @escaping (String?) -> Void) {
 		guard let change = history.popLast() else { return done(nil) }
-		assert(history.count < Self.historyLimit, "the history is bounded")
-		assert(!change.label.isEmpty, "every change is named in the menu")
+		precondition(history.count < Self.historyLimit, "the history is bounded")
+		precondition(!change.label.isEmpty, "every change is named in the menu")
 		loader.load(includeWindowless: false) { [weak self] snapshot in
 			MainActor.assumeIsolated {
 				guard let self else { return }

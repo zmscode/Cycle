@@ -1,17 +1,29 @@
 import AppKit
+import System
+import os
+import CycleCore
+
+/// Hears about hand edits to `cycle.config`.
+@MainActor
+protocol ConfigStoreDelegate: AnyObject {
+	/// The file changed outside Cycle, and the config now holds the edit.
+	func configChangedOutside()
+}
 
 /// Reads and writes `cycle.config` (in `$XDG_CONFIG_HOME/cycle`, else `~/.config/cycle`).
 /// Changes made in the app are written back shortly after; edits made to the file by hand
 /// are picked up while Cycle runs. On first run the file is created from the settings
 /// Cycle used to keep in UserDefaults.
+///
+/// P9 exception: `@unchecked Sendable`. The config and the bytes last seen are behind
+/// `lock`, since previews read the config off the main thread; everything else (the save,
+/// the file watches, the delegate) is touched only on main, which each use asserts.
 final class ConfigStore: @unchecked Sendable {
-	static let shared = ConfigStore()
-
 	/// The folder holding `cycle.config` and Cycle's other files (remembered layouts).
 	let directory: URL
 	let url: URL
-	/// Called on main after the file was changed by something other than Cycle.
-	var onExternalChange: (@MainActor () -> Void)?
+	/// Told on main after the file was changed by something other than Cycle.
+	weak var delegate: (any ConfigStoreDelegate)?
 
 	private let lock = NSLock()
 	private var current: CycleConfig
@@ -20,34 +32,39 @@ final class ConfigStore: @unchecked Sendable {
 	private var saveWork: DispatchWorkItem?
 	private var directorySource: DispatchSourceFileSystemObject?
 	private var fileSource: DispatchSourceFileSystemObject?
-	private var overridesPreviews: Bool?
-
-	/// Debug renders force previews on or off without touching `cycle.config`.
-	var previewsOverride: Bool? {
-		get { lock.withLock { overridesPreviews } }
-		set { lock.withLock { overridesPreviews = newValue } }
-	}
 
 	var config: CycleConfig {
 		lock.withLock { current }
 	}
 
-	private init() {
+	/// `$XDG_CONFIG_HOME/cycle`, else `~/.config/cycle`.
+	static var defaultDirectory: URL {
 		let base =
 			ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].map {
 				URL(fileURLWithPath: $0, isDirectory: true)
 			}
 			?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config")
-		directory = base.appending(path: "cycle", directoryHint: .isDirectory)
+		return base.appending(path: "cycle", directoryHint: .isDirectory)
+	}
+
+	/// The store for `cycle.config` in `directory`. The app makes one, at launch.
+	init(directory: URL) {
+		self.directory = directory
 		url = directory.appending(path: "cycle.config")
-		assert(url.isFileURL, "the config is a file on disk")
-		assert(url.deletingLastPathComponent() == directory, "the config is in Cycle's folder")
-		if let data = try? Data(contentsOf: url) {
-			current = Self.decode(data) ?? CycleConfig()
+		precondition(url.isFileURL, "the config is a file on disk")
+		precondition(
+			url.deletingLastPathComponent() == directory, "the config is in Cycle's folder")
+		do {
+			let data = try Data(contentsOf: url)
+			current = Self.read(data, from: url) ?? CycleConfig()
 			lastData = data
-		} else {
+		} catch let error as CocoaError where error.code == .fileReadNoSuchFile {
 			current = LegacyDefaults.config()
 			writeNow()
+		} catch {
+			// There, but unreadable (permissions): use the defaults and leave the file alone.
+			Logger.cycle.error("reading \(self.url.path) failed: \(error)")
+			current = CycleConfig()
 		}
 	}
 
@@ -58,7 +75,7 @@ final class ConfigStore: @unchecked Sendable {
 			change(&next)
 			guard next != current else { return false }
 			current = next
-			assert(current == next, "the change is kept")
+			precondition(current == next, "the change is kept")
 			return true
 		}
 		guard changed else { return }
@@ -67,11 +84,12 @@ final class ConfigStore: @unchecked Sendable {
 
 	/// Starts watching the file for edits made outside Cycle. Call once, on main.
 	func watch() {
-		assert(Thread.isMainThread, "file events are handled on main")
+		precondition(Thread.isMainThread, "file events are handled on main")
 		guard directorySource == nil else { return }
 		directorySource = source(for: directory) { [weak self] in self?.reload() }
 		watchFile()
-		assert(fileSource == nil || directorySource != nil, "the file is watched within its folder")
+		precondition(
+			fileSource == nil || directorySource != nil, "the file is watched within its folder")
 	}
 
 	/// Opens the file in the app registered for it, else TextEdit (".config" usually has
@@ -83,8 +101,8 @@ final class ConfigStore: @unchecked Sendable {
 			saveWork.cancel()
 			writeNow()
 		}
-		assert(saveWork == nil || saveWork?.isCancelled == true, "nothing waits to be saved")
-		assert(url.isFileURL, "the editor opens a file on disk")
+		precondition(saveWork == nil || saveWork?.isCancelled == true, "nothing waits to be saved")
+		precondition(url.isFileURL, "the editor opens a file on disk")
 		let workspace = NSWorkspace.shared
 		if workspace.urlForApplication(toOpen: url) != nil {
 			workspace.open(url)
@@ -98,14 +116,17 @@ final class ConfigStore: @unchecked Sendable {
 
 	// MARK: Saving
 
+	/// A save waits this long, so a burst of changes writes once.
+	static let saveDelay: TimeInterval = 0.3
+
 	private func scheduleSave() {
 		saveWork?.cancel()
-		assert(Thread.isMainThread, "saves are scheduled on main")
+		precondition(Thread.isMainThread, "saves are scheduled on main")
 		let work = DispatchWorkItem { [weak self] in self?.writeNow() }
 		saveWork = work
-		assert(!work.isCancelled, "the new save is pending")
+		precondition(!work.isCancelled, "the new save is pending")
 		// Settings change in bursts while a slider moves; one write covers the burst.
-		DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+		DispatchQueue.main.asyncAfter(deadline: .now() + Self.saveDelay, execute: work)
 	}
 
 	private func writeNow() {
@@ -116,22 +137,20 @@ final class ConfigStore: @unchecked Sendable {
 		do {
 			data = try encoder.encode(config)
 		} catch {
-			assertionFailure("a config always encodes: \(error)")
-			return
+			preconditionFailure("a config always encodes: \(error)")
 		}
-		assert(!data.isEmpty, "a config encodes to a JSON object")
+		precondition(!data.isEmpty, "a config encodes to a JSON object")
 		lock.withLock { lastData = data }
 		do {
 			try FileManager.default.createDirectory(
 				at: directory, withIntermediateDirectories: true)
 			try data.write(to: url, options: .atomic)
 		} catch {
-			FileHandle.standardError.write(
-				Data("Cycle: couldn't save \(url.path): \(error)\n".utf8))
+			Logger.cycle.error("saving \(self.url.path) failed: \(error)")
 		}
 		// An atomic write replaces the file, so the old one's watcher is stale.
 		watchFile()
-		assert(saveWork == nil, "nothing waits once written")
+		precondition(saveWork == nil, "nothing waits once written")
 	}
 
 	// MARK: Watching
@@ -143,9 +162,15 @@ final class ConfigStore: @unchecked Sendable {
 	}
 
 	private func reload() {
-		assert(Thread.isMainThread, "file events arrive on main")
+		precondition(Thread.isMainThread, "file events arrive on main")
 		// The file can vanish mid-save (an atomic write renames over it); the next event reads it.
-		guard let data = try? Data(contentsOf: url) else { return }
+		let data: Data
+		do {
+			data = try Data(contentsOf: url)
+		} catch {
+			Logger.cycle.debug("\(self.url.path) not readable yet: \(error)")
+			return
+		}
 		let isNew: Bool = lock.withLock {
 			guard data != lastData else { return false }
 			lastData = data
@@ -153,37 +178,69 @@ final class ConfigStore: @unchecked Sendable {
 		}
 		watchFile()
 		guard isNew else { return }
-		guard let config = Self.decode(data) else {
-			FileHandle.standardError.write(
-				Data("Cycle: \(url.path) isn't valid JSON; keeping the current settings\n".utf8))
-			return
-		}
+		guard let config = Self.read(data, from: url) else { return }
 		let changed: Bool = lock.withLock {
 			guard config != current else { return false }
 			current = config
 			return true
 		}
-		assert(!changed || self.config == config, "the edit is now the config")
-		if changed { MainActor.assumeIsolated { onExternalChange?() } }
+		precondition(!changed || self.config == config, "the edit is now the config")
+		if changed { MainActor.assumeIsolated { delegate?.configChangedOutside() } }
 	}
 
 	private func source(for url: URL, onChange: @escaping () -> Void)
 		-> DispatchSourceFileSystemObject?
 	{
 		precondition(url.isFileURL, "only files on disk can be watched")
-		let descriptor = open(url.path, O_EVTONLY)
-		guard descriptor >= 0 else { return nil }
+		// Event-only: watching the file doesn't keep its volume from unmounting.
+		let descriptor: FileDescriptor
+		do {
+			descriptor = try FileDescriptor.open(
+				FilePath(url.path), .readOnly, options: [.eventOnly])
+		} catch {
+			// Usually not there yet; the folder's watch picks it up once it is.
+			Logger.cycle.debug("watching \(url.path) failed: \(error)")
+			return nil
+		}
 		let source = DispatchSource.makeFileSystemObjectSource(
-			fileDescriptor: descriptor, eventMask: [.write, .rename, .delete, .extend],
+			fileDescriptor: descriptor.rawValue, eventMask: [.write, .rename, .delete, .extend],
 			queue: .main)
 		source.setEventHandler(handler: onChange)
-		source.setCancelHandler { close(descriptor) }
+		source.setCancelHandler {
+			do {
+				try descriptor.close()
+			} catch {
+				Logger.cycle.error("closing the watch on \(url.path) failed: \(error)")
+			}
+		}
 		source.resume()
-		assert(!source.isCancelled, "the watch is live")
+		precondition(!source.isCancelled, "the watch is live")
 		return source
 	}
 
-	private static func decode(_ data: Data) -> CycleConfig? {
-		try? JSONDecoder().decode(CycleConfig.self, from: data)
+	/// The config in `data`, logging each value that fell back to its default. A file that
+	/// isn't JSON is logged and copied to `cycle.config.corrupt`, since the next save
+	/// replaces it, and nil is returned so the current settings stay.
+	private static func read(_ data: Data, from url: URL) -> CycleConfig? {
+		precondition(url.isFileURL, "the config is a file on disk")
+		do {
+			let (config, issues) = try CycleConfig.decode(data)
+			for issue in issues {
+				Logger.cycle.error("\(url.path): \(issue); using the default")
+			}
+			return config
+		} catch {
+			Logger.cycle.error("\(url.path) isn't valid JSON (\(error)); keeping the settings")
+			let aside = url.appendingPathExtension("corrupt")
+			do {
+				if FileManager.default.fileExists(atPath: aside.path) {
+					try FileManager.default.removeItem(at: aside)
+				}
+				try data.write(to: aside, options: .atomic)
+			} catch {
+				Logger.cycle.error("keeping a copy of the bad config failed: \(error)")
+			}
+			return nil
+		}
 	}
 }

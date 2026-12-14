@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 import RiftCore
 import SwiftUI
 
@@ -10,6 +11,7 @@ struct PresetCanvasDivider: View {
 	let onChange: (Double) -> Void
 	let onReset: () -> Void
 
+	@Environment(\.hapticsEnabled) private var hapticsEnabled
 	@State private var isHovered = false
 	@State private var isDragging = false
 	@State private var isSnapped = false
@@ -50,8 +52,8 @@ struct PresetCanvasDivider: View {
 	}
 
 	private var drag: some Gesture {
-		assert(divider.position.isFinite, "a split has a position")
-		assert(!coordinateSpace.isEmpty, "the drag is measured in the canvas")
+		precondition(divider.position.isFinite, "a split has a position")
+		precondition(!coordinateSpace.isEmpty, "the drag is measured in the canvas")
 		return DragGesture(minimumDistance: 1, coordinateSpace: .named(coordinateSpace))
 			.onChanged { value in
 				isDragging = true
@@ -66,7 +68,7 @@ struct PresetCanvasDivider: View {
 				if snapping {
 					position = 0.5
 					if !isSnapped {
-						Haptics.aligned()
+						Haptics.aligned(if: hapticsEnabled)
 					}
 				}
 				isSnapped = snapping

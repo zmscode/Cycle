@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The settings title, a button that opens `cycle.config` and a Quit button, in a row the

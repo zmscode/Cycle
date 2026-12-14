@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// What's left: a tip for entries that don't register, a relaunch once Screen Recording

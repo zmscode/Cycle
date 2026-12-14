@@ -1,18 +1,29 @@
 import AppKit
+import CycleCore
+import Synchronization
 
 /// Window thumbnails via `CGSHWCaptureWindowList`, one window per call, as DockDoor's
 /// `PreviewCaptureScheduler` does. Results are cached by window id so a session can paint
 /// the last image immediately while a fresh one is captured.
-final class ThumbnailCache: @unchecked Sendable {
-	struct Captured {
-		let image: NSImage
+final class ThumbnailCache: Sendable {
+	struct Captured: Sendable {
+		let cgImage: CGImage
 		/// Average colour, used to tint the card.
-		let tint: NSColor
+		let tintColor: CGColor
 		let capturedAt: Date
+
+		var image: NSImage {
+			NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+		}
+
+		var tint: NSColor { NSColor(cgColor: tintColor) ?? .gray }
 	}
 
-	private var cache: [CGWindowID: Captured] = [:]
-	private let lock = NSLock()
+	/// The most images kept. Past it, the oldest capture goes: a long-running Cycle sees
+	/// thousands of windows come and go, and `prune` only runs when a session starts.
+	static let cacheMax = 256
+
+	private let cache = Mutex<[CGWindowID: Captured]>([:])
 	/// At most three captures at once, so a burst of sessions can't flood the window
 	/// server; cancelling a session drops whatever hasn't started.
 	private let queue: OperationQueue = {
@@ -25,27 +36,32 @@ final class ThumbnailCache: @unchecked Sendable {
 
 	/// Whether previews are on. Off, nothing is captured or handed out, so the private
 	/// capture call never runs and Screen Recording isn't needed.
-	private var isEnabled: Bool { ConfigStore.shared.config.switcher.showPreviews }
+	private var isEnabled: Bool { settings.showPreviews }
+	private let settings: Settings
+
+	init(settings: Settings) {
+		self.settings = settings
+	}
 
 	func cached(_ id: CGWindowID) -> Captured? {
 		guard isEnabled else { return nil }
-		return lock.withLock { cache[id] }
+		return cache.withLock { $0[id] }
 	}
 
 	/// Captures each id that has no image newer than `maxAge`, off the main thread;
 	/// `completion` runs on main per image.
 	func capture(
 		_ ids: [CGWindowID], best: Bool, maxAge: TimeInterval,
-		completion: @escaping (CGWindowID, Captured) -> Void
+		completion: @escaping @MainActor @Sendable (CGWindowID, Captured) -> Void
 	) {
 		guard isEnabled else { return }
-		assert(maxAge >= 0, "an age limit is never negative")
+		precondition(maxAge >= 0, "an age limit is never negative")
 		let now = Date()
 		let stale = ids.filter { id in
 			guard let cached = cached(id) else { return true }
 			return now.timeIntervalSince(cached.capturedAt) > maxAge
 		}
-		assert(stale.count <= ids.count, "only the windows asked for are captured")
+		precondition(stale.count <= ids.count, "only the windows asked for are captured")
 		for id in stale {
 			queue.addOperation { [weak self] in
 				guard let raw = Self.captureOne(id, best: best) else { return }
@@ -53,58 +69,70 @@ final class ThumbnailCache: @unchecked Sendable {
 				// pixels failed, and one that's mostly see-through (often a window still
 				// drawing) doesn't replace the image already shown.
 				let coverage = Self.coverage(raw)
-				assert((0...1).contains(coverage), "coverage is a share of the pixels")
+				precondition((0...1).contains(coverage), "coverage is a share of the pixels")
 				if coverage == 0 { return }
 				if coverage < 0.5, self?.cached(id) != nil { return }
 				let image = Self.flattened(raw)
 				let captured = Captured(
-					image: NSImage(
-						cgImage: image, size: NSSize(width: image.width, height: image.height)),
-					tint: Self.averageColor(image),
+					cgImage: image, tintColor: Self.averageColor(image).cgColor,
 					capturedAt: Date())
-				self?.lock.withLock { self?.cache[id] = captured }
-				DispatchQueue.main.async { completion(id, captured) }
+				self?.store(captured, for: id)
+				DispatchQueue.main.async { MainActor.assumeIsolated { completion(id, captured) } }
 			}
 		}
 	}
 
 	/// For `Cycle --dump`: what the capture pipeline makes of one window.
-	static func inspect(_ id: CGWindowID) -> String {
-		guard ConfigStore.shared.config.switcher.showPreviews else { return "previews off" }
+	static func inspect(_ id: CGWindowID, settings: Settings) -> String {
+		guard settings.showPreviews else { return "previews off" }
 		precondition(id != kCGNullWindowID, "only a real window is captured")
 		guard let raw = captureOne(id, best: false) else { return "no capture" }
 		let flat = flattened(raw)
-		assert(flat.width == raw.width, "flattening keeps the size")
+		precondition(flat.width == raw.width, "flattening keeps the size")
 		let backdrop =
 			backdropColor(raw).flatMap { color in
 				color.components.map {
-					$0.prefix(3).map { String(format: "%.2f", $0) }.joined(separator: " ")
+					$0.prefix(3).map { twoPlaces($0) }.joined(separator: " ")
 				}
 			} ?? "none"
-		return String(
-			format: "%dx%d coverage %.2f flattened %@ fill [%@] mean %.2f",
-			raw.width, raw.height, coverage(raw), flat === raw ? "no" : "yes", backdrop,
-			meanBrightness(flat))
+		return "\(raw.width)x\(raw.height) coverage \(twoPlaces(coverage(raw)))"
+			+ " flattened \(flat === raw ? "no" : "yes") fill [\(backdrop)]"
+			+ " mean \(twoPlaces(meanBrightness(flat)))"
+	}
+
+	/// `image` drawn into a `side` × `side` RGBA bitmap (premultiplied), as bytes. The
+	/// context owns its buffer; the bytes are read back from the image it makes.
+	private static func samples(
+		of image: CGImage, side: Int, quality: CGInterpolationQuality
+	) -> [UInt8]? {
+		precondition(side > 0 && side <= 64, "samples are a small downscale")
+		guard
+			// P9 exception: `data: nil` passes no pointer; CoreGraphics allocates the buffer.
+			let context = unsafe CGContext(
+				data: nil, width: side, height: side, bitsPerComponent: 8,
+				bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+				bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+		else { return nil }
+		context.interpolationQuality = quality
+		context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+		guard let data = context.makeImage()?.dataProvider?.data as Data?,
+			data.count == side * side * 4
+		else { return nil }
+		let pixels = [UInt8](data)
+		precondition(pixels.count == side * side * 4, "four bytes per pixel")
+		return pixels
 	}
 
 	private static func meanBrightness(_ image: CGImage) -> Double {
 		let side = 32
-		var pixels = [UInt8](repeating: 0, count: side * side * 4)
-		guard
-			let context = CGContext(
-				data: &pixels, width: side, height: side, bitsPerComponent: 8,
-				bytesPerRow: side * 4,
-				space: CGColorSpaceCreateDeviceRGB(),
-				bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-		else { return 0 }
-		context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+		guard let pixels = samples(of: image, side: side, quality: .default) else { return 0 }
 		var sum = 0.0
 		for i in stride(from: 0, to: pixels.count, by: 4) {
 			sum += Double(pixels[i]) + Double(pixels[i + 1]) + Double(pixels[i + 2])
 		}
 		let mean = sum / Double(side * side * 3) / 255
-		assert(image.width > 0, "a capture has pixels")
-		assert((0...1).contains(mean), "brightness is a fraction")
+		precondition(image.width > 0, "a capture has pixels")
+		precondition((0...1).contains(mean), "brightness is a fraction")
 		return mean
 	}
 
@@ -113,20 +141,34 @@ final class ThumbnailCache: @unchecked Sendable {
 		queue.cancelAllOperations()
 	}
 
+	/// Keeps `captured`, letting the oldest image go when the cache is full.
+	private func store(_ captured: Captured, for id: CGWindowID) {
+		cache.withLock { images in
+			images[id] = captured
+			if images.count > Self.cacheMax,
+				let oldest = images.min(by: { $0.value.capturedAt < $1.value.capturedAt })?.key
+			{
+				images[oldest] = nil
+			}
+			precondition(images.count <= Self.cacheMax, "the cache stays within its bound")
+		}
+	}
+
 	func prune(keeping ids: Set<CGWindowID>) {
-		lock.withLock { cache = cache.filter { ids.contains($0.key) } }
+		cache.withLock { $0 = $0.filter { ids.contains($0.key) } }
 	}
 
 	private static func captureOne(_ id: CGWindowID, best: Bool) -> CGImage? {
 		precondition(id != kCGNullWindowID, "only a real window is captured")
 		var wid = id
 		guard
-			let array = CGSHWCaptureWindowList(
-				CGSMainConnectionID(), &wid, 1, best ? CaptureFlags.best : CaptureFlags.nominal)?
+			// P9 exception: the SPI reads one window ID from a local and returns a +1 array.
+			let array = unsafe cgsHWCaptureWindowList(
+				cgsMainConnectionID(), &wid, 1, best ? CaptureFlags.best : CaptureFlags.nominal)?
 				.takeRetainedValue() as? [CGImage],
 			let image = array.first, image.width > 1, image.height > 1
 		else { return nil }
-		assert(wid == id, "the server reads the ID; it doesn't change it")
+		precondition(wid == id, "the server reads the ID; it doesn't change it")
 		return image
 	}
 
@@ -138,19 +180,11 @@ final class ThumbnailCache: @unchecked Sendable {
 		default: break
 		}
 		let side = 32
-		var pixels = [UInt8](repeating: 0, count: side * side * 4)
-		guard
-			let context = CGContext(
-				data: &pixels, width: side, height: side, bitsPerComponent: 8,
-				bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
-				bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-		else { return 1 }
-		context.interpolationQuality = .none
-		context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+		guard let pixels = samples(of: image, side: side, quality: .none) else { return 1 }
 		var visible = 0
 		for i in stride(from: 3, to: pixels.count, by: 4) where pixels[i] > 0 { visible += 1 }
-		assert(pixels.count == side * side * 4, "four bytes per pixel")
-		assert(visible <= side * side, "at most every pixel is visible")
+		precondition(pixels.count == side * side * 4, "four bytes per pixel")
+		precondition(visible <= side * side, "at most every pixel is visible")
 		return Double(visible) / Double(side * side)
 	}
 
@@ -168,7 +202,8 @@ final class ThumbnailCache: @unchecked Sendable {
 		let width = image.width
 		let height = image.height
 		guard
-			let context = CGContext(
+			// P9 exception: `data: nil` passes no pointer; CoreGraphics allocates the buffer.
+			let context = unsafe CGContext(
 				data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
 				space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
 				bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
@@ -179,8 +214,8 @@ final class ThumbnailCache: @unchecked Sendable {
 		context.fill(bounds)
 		context.draw(image, in: bounds)
 		let flat = context.makeImage() ?? image
-		assert(flat.width == image.width, "flattening keeps the width")
-		assert(flat.height == image.height, "flattening keeps the height")
+		precondition(flat.width == image.width, "flattening keeps the width")
+		precondition(flat.height == image.height, "flattening keeps the height")
 		return flat
 	}
 
@@ -191,15 +226,7 @@ final class ThumbnailCache: @unchecked Sendable {
 	/// partly transparent; dark grey as a last resort.
 	private static func backdropColor(_ image: CGImage) -> CGColor? {
 		let side = 32
-		var pixels = [UInt8](repeating: 0, count: side * side * 4)
-		guard
-			let context = CGContext(
-				data: &pixels, width: side, height: side, bitsPerComponent: 8,
-				bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
-				bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-		else { return nil }
-		context.interpolationQuality = .low
-		context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+		guard let pixels = samples(of: image, side: side, quality: .low) else { return nil }
 		// Sums of colour (alpha divided out) for partly transparent and for opaque pixels.
 		var tinted = (r: 0.0, g: 0.0, b: 0.0, count: 0.0)
 		var solid = (r: 0.0, g: 0.0, b: 0.0, count: 0.0)
@@ -218,10 +245,10 @@ final class ThumbnailCache: @unchecked Sendable {
 				solid = (solid.r + r, solid.g + g, solid.b + b, solid.count + 1)
 			}
 		}
-		assert(transparent <= side * side, "at most every pixel is see-through")
+		precondition(transparent <= side * side, "at most every pixel is see-through")
 		guard Double(transparent) / Double(side * side) >= 0.01 else { return nil }
 		let source = tinted.count > 0 ? tinted : solid
-		assert(source.r <= source.count, "each channel is at most 1 per pixel")
+		precondition(source.r <= source.count, "each channel is at most 1 per pixel")
 		guard source.count > 0 else {
 			return CGColor(srgbRed: 0.12, green: 0.12, blue: 0.13, alpha: 1)
 		}
@@ -235,16 +262,7 @@ final class ThumbnailCache: @unchecked Sendable {
 	/// clamps saturation and brightness so the card reads as tinted glass.
 	private static func averageColor(_ image: CGImage) -> NSColor {
 		let side = 16
-		var pixels = [UInt8](repeating: 0, count: side * side * 4)
-		guard
-			let context = CGContext(
-				data: &pixels, width: side, height: side, bitsPerComponent: 8,
-				bytesPerRow: side * 4,
-				space: CGColorSpaceCreateDeviceRGB(),
-				bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-		else { return .gray }
-		context.interpolationQuality = .medium
-		context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+		guard let pixels = samples(of: image, side: side, quality: .medium) else { return .gray }
 		var r = 0.0
 		var g = 0.0
 		var b = 0.0
@@ -262,15 +280,22 @@ final class ThumbnailCache: @unchecked Sendable {
 			b += pb * weight
 			total += weight
 		}
-		assert(total > 0, "every pixel weighs at least 0.02")
+		precondition(total > 0, "every pixel weighs at least 0.02")
 		let base = NSColor(srgbRed: r / total, green: g / total, blue: b / total, alpha: 1)
 		var hue: CGFloat = 0
 		var sat: CGFloat = 0
 		var bri: CGFloat = 0
 		var alpha: CGFloat = 0
-		base.usingColorSpace(.sRGB)?.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
+		// P9 exception: AppKit writes the components into four locals.
+		unsafe base.usingColorSpace(.sRGB)?.getHue(
+			&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
 		let saturation = min(max(sat, 0.35), 0.75)
-		assert((0.35...0.75).contains(saturation), "the tint is never grey nor garish")
+		precondition((0.35...0.75).contains(saturation), "the tint is never grey nor garish")
 		return NSColor(hue: hue, saturation: saturation, brightness: 0.55, alpha: 1)
 	}
+}
+
+/// `x` to two decimal places, for the capture log.
+private func twoPlaces(_ x: Double) -> String {
+	x.formatted(.number.precision(.fractionLength(2)).locale(Locale(identifier: "en_US_POSIX")))
 }

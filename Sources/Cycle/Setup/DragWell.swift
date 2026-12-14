@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A dashed well holding Cycle's icon, to drag into the open System Settings list, with a

@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The step's number in a circle: filled when current, a green check once granted.
@@ -31,8 +32,8 @@ struct StepBadge: View {
 	}
 
 	private var accessibilityText: Text {
-		assert(number >= 1, "steps are numbered from 1")
-		assert(number <= 2, "there are two grants")
+		precondition(number >= 1, "steps are numbered from 1")
+		precondition(number <= 2, "there are two grants")
 		return switch state {
 		case .granted: Text("Step \(number), done")
 		case .current: Text("Step \(number), current")

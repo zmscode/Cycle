@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The layouts as round controls with captions, three across; the current one is filled.

@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The dragged window, small, under the pointer. Over a drop target it shrinks (and the

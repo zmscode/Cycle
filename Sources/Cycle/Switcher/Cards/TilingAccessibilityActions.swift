@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// VoiceOver actions on a window card for what dragging and the right-click menu do:
@@ -13,7 +14,7 @@ struct TilingAccessibilityActions: ViewModifier {
 				controller.toggleMark(id)
 			}
 			.accessibilityActions {
-				ForEach(Settings.tilingPresets) { preset in
+				ForEach(controller.settings.tilingPresets) { preset in
 					Button("Tile With \(preset.title)") { controller.tile(id, with: preset) }
 				}
 				if controller.tiling.store.display(of: id) != nil {

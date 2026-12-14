@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// One list row: a large app icon, the window title over the app name, and the window's

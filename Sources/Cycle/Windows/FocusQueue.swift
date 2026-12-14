@@ -1,4 +1,5 @@
 import CoreGraphics
+import CycleCore
 import Foundation
 
 /// Runs window focusing off the main thread, in order, and only the newest request: when
@@ -12,12 +13,12 @@ final class FocusQueue: @unchecked Sendable {
 	func focus(
 		_ window: SwitcherWindow, then followUp: (@Sendable (SwitcherWindow) -> Void)? = nil
 	) {
-		assert(window.id != kCGNullWindowID, "a card always has an ID")
+		precondition(window.id != kCGNullWindowID, "a card always has an ID")
 		let token = lock.withLock {
 			latest += 1
 			return latest
 		}
-		assert(token > 0, "tokens count up from 1")
+		precondition(token > 0, "tokens count up from 1")
 		queue.async { [self] in
 			guard lock.withLock({ latest == token }) else { return }
 			WindowActions.focus(window)

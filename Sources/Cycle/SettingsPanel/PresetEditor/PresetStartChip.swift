@@ -1,9 +1,11 @@
+import CycleCore
 import SwiftUI
 
 /// A starting point in the editor: a built-in preset's picture, or the screen's own layout.
 struct PresetStartChip: View {
 	let title: String
 	let preset: TilingPreset
+	let mainShare: Double
 	let action: () -> Void
 
 	@State private var isHovered = false
@@ -11,7 +13,7 @@ struct PresetStartChip: View {
 	var body: some View {
 		Button(action: action) {
 			VStack(spacing: 3) {
-				PresetThumbnail(preset: preset, mainShare: Settings.tilingMainShare)
+				PresetThumbnail(preset: preset, mainShare: mainShare)
 					.frame(width: 34, height: 21)
 					.padding(3)
 					.background(

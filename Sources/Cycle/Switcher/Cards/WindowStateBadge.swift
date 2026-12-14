@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A small glass label on the thumbnail for windows that aren't plainly on screen:

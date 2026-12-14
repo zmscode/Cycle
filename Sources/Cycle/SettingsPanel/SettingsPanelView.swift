@@ -1,3 +1,4 @@
+import CycleCore
 import RiftCore
 import SwiftUI
 
@@ -48,6 +49,7 @@ struct SettingsPanelView: View {
 			.frame(maxHeight: max(sizing.maxHeight - Self.headerAllowance, 200))
 		}
 		.frame(width: ControlTileMetrics.panelWidth)
+		.environment(\.hapticsEnabled, settings.haptics)
 		.glassSheet()
 	}
 

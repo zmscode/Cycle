@@ -1,4 +1,5 @@
 import CoreGraphics
+import CycleCore
 
 /// Sizes shared by the settings panel's tiles.
 enum ControlTileMetrics {

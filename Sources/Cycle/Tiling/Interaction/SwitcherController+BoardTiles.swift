@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// Tiles on the board can be picked up during a session: dropped on another tile they
 /// swap, on an edge they move there, and off the board they leave the layout. A
@@ -7,16 +8,9 @@ extension SwitcherController {
 	/// Wires the board's hit layer. Called once.
 	func setUpBoardTiles() {
 		let tiles = boardTilePanel.tiles
-		assert(tiles.onBegin == nil, "the hit layer is wired once")
-		tiles.tileAt = { [weak self] point in self?.boardTile(at: point) }
-		tiles.onBegin = { [weak self] id in self?.beginDrag(id, fromBoard: true) }
-		tiles.onMove = { [weak self] point in self?.moveDrag(to: point) }
-		tiles.onEnd = { [weak self] in self?.endDrag() }
-		tiles.onRightClick = { [weak self] id, event in
-			guard let self else { return }
-			self.showMenu(for: id, onBoard: true, event: event, in: self.boardTilePanel.tiles)
-		}
-		assert(boardTilePanel.contentView === tiles, "the panel shows the hit layer")
+		precondition(tiles.delegate == nil, "the hit layer is wired once")
+		tiles.delegate = self
+		precondition(boardTilePanel.contentView === tiles, "the panel shows the hit layer")
 	}
 
 	/// Puts the hit layer over the board while it shows (and keeps it there during a drag
@@ -49,5 +43,16 @@ extension SwitcherController {
 	func untile(_ id: CGWindowID) {
 		tiling.untile(id)
 		showNotice("\(name(of: id)) untiled")
+	}
+}
+
+extension SwitcherController: BoardTileViewDelegate {
+	func tile(at point: CGPoint) -> CGWindowID? { boardTile(at: point) }
+	func tileDrag(began id: CGWindowID) { beginDrag(id, fromBoard: true) }
+	func tileDrag(movedTo point: CGPoint) { moveDrag(to: point) }
+	func tileDragEnded() { endDrag() }
+
+	func tile(_ id: CGWindowID, rightClicked event: NSEvent) {
+		showMenu(for: id, onBoard: true, event: event, in: boardTilePanel.tiles)
 	}
 }

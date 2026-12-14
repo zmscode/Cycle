@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The last tile in the presets grid: make a new preset.

@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// Type-to-filter.
 extension SwitcherController {
@@ -12,8 +13,8 @@ extension SwitcherController {
 		if !state.windows.contains(where: { $0.id == state.selectedID }) {
 			state.selectedID = state.windows.first?.id
 		}
-		assert(state.windows.count <= state.allWindows.count, "a filter never adds windows")
-		assert(state.windows.isEmpty || state.selected != nil, "a match is always selected")
+		precondition(state.windows.count <= state.allWindows.count, "a filter never adds windows")
+		precondition(state.windows.isEmpty || state.selected != nil, "a match is always selected")
 		panel.relayout()
 		// The switcher changed size: the board moves with it.
 		if state.board != nil { showBoard() }
@@ -22,12 +23,14 @@ extension SwitcherController {
 	/// Case-insensitive subsequence match, so "chfig" finds "Chrome — Fig & Fennel".
 	static func matches(_ query: String, _ text: String) -> Bool {
 		var remaining = Substring(query.lowercased().filter { !$0.isWhitespace })
-		assert(!remaining.contains(where: \.isWhitespace), "spaces in the query match anything")
+		precondition(
+			!remaining.contains(where: \.isWhitespace), "spaces in the query match anything")
 		for ch in text.lowercased() where ch == remaining.first {
 			remaining = remaining.dropFirst()
 			if remaining.isEmpty { return true }
 		}
-		assert(!remaining.isEmpty || query.allSatisfy(\.isWhitespace), "a full match returns early")
+		precondition(
+			!remaining.isEmpty || query.allSatisfy(\.isWhitespace), "a full match returns early")
 		return remaining.isEmpty
 	}
 }

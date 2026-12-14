@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// One window control. The label keeps its title for VoiceOver and tooltips; the style

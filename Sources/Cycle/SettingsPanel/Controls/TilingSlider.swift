@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A labelled slider with its value on the right, for the tiling settings.

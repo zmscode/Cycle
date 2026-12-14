@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A key drawn as a small keycap, for keyboard hints.

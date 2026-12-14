@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 import RiftCore
 
 /// The tiling board during a session: whenever the switcher's screen has a tiled layout
@@ -12,10 +13,10 @@ extension SwitcherController: TilingCoordinatorDelegate {
 
 	/// Wires the board's grips and layout updates. Called once.
 	func setUpBoard() {
-		assert(tiling.delegate == nil, "the board is wired once")
+		precondition(tiling.delegate == nil, "the board is wired once")
 		tiling.delegate = self
 		boardDividers.delegate = self
-		assert(boardDividers.delegate === self, "board grips resize windows")
+		precondition(boardDividers.delegate === self, "board grips resize windows")
 	}
 
 	/// Shows the board under the switcher if its screen has a tiled layout (or moves it,
@@ -25,13 +26,14 @@ extension SwitcherController: TilingCoordinatorDelegate {
 			let layout = tiling.layout(for: screen, windows: state.recentOrder)
 		else { return hideBoard() }
 		let placement = tilingOverlay.show(
-			on: screen, below: frame, presets: Settings.tilingPresets)
+			on: screen, below: frame, presets: settings.tilingPresets)
 		state.board = TilingBoard(
 			layout: layout, visible: screen.visibleFrameTopLeft, placement: placement,
-			displayScale: screen.backingScaleFactor)
+			displayScale: screen.backingScaleFactor, options: settings.tilingOptions)
 		state.unfitIDs = tiling.unfit
-		assert(state.board?.layout == layout, "the board shows the screen's layout")
-		assert(state.board?.rect == placement.screen, "the board sits where the overlay put it")
+		precondition(state.board?.layout == layout, "the board shows the screen's layout")
+		precondition(
+			state.board?.rect == placement.screen, "the board sits where the overlay put it")
 		showBoardTiles()
 		showBoardDividers()
 	}
@@ -40,9 +42,9 @@ extension SwitcherController: TilingCoordinatorDelegate {
 		state.board = nil
 		boardDividers.hideAll()
 		hideBoardTiles()
-		assert(state.board == nil, "the board is gone")
+		precondition(state.board == nil, "the board is gone")
 		if state.drag == nil { tilingOverlay.hide() }
-		assert(state.drag != nil || state.board == nil, "nothing is left on the overlay")
+		precondition(state.drag != nil || state.board == nil, "nothing is left on the overlay")
 	}
 
 	/// Grips on the board's dividers (not while a window is being dragged over it).
@@ -50,7 +52,7 @@ extension SwitcherController: TilingCoordinatorDelegate {
 		guard state.drag == nil, let board = state.board, let screen = panelScreen,
 			let display = screen.displayUUID
 		else { return boardDividers.hideAll() }
-		assert(Theme.Tiling.boardGripThickness > 0, "board grips can be grabbed")
+		precondition(Theme.Tiling.boardGripThickness > 0, "board grips can be grabbed")
 		let items = (board.geometry?.dividers ?? []).map { divider in
 			let line = board.toBoard(divider.line)
 			let rect = Self.widened(line, axis: divider.axis, to: Theme.Tiling.boardGripThickness)
@@ -58,7 +60,7 @@ extension SwitcherController: TilingCoordinatorDelegate {
 				display: display, splitID: divider.splitID, axis: divider.axis,
 				frame: tilingOverlay.global(rect))
 		}
-		assert(items.allSatisfy { $0.display == display }, "grips for the switcher's screen")
+		precondition(items.allSatisfy { $0.display == display }, "grips for the switcher's screen")
 		boardDividers.show(items)
 	}
 
@@ -67,10 +69,10 @@ extension SwitcherController: TilingCoordinatorDelegate {
 		guard isActive, panelScreen?.displayUUID == display else { return }
 		guard let layout else { return hideBoard() }
 		guard var board = state.board else { return showBoard() }
-		assert(!display.isEmpty, "a display has an ID")
+		precondition(!display.isEmpty, "a display has an ID")
 		board.layout = layout
 		state.board = board
-		assert(state.board?.layout == layout, "the board follows the layout")
+		precondition(state.board?.layout == layout, "the board follows the layout")
 		showBoardDividers()
 	}
 
@@ -85,8 +87,9 @@ extension SwitcherController: TilingCoordinatorDelegate {
 		let horizontal = axis == .horizontal
 		let grow = max(0, thickness - (horizontal ? rect.width : rect.height)) / 2
 		let wide = horizontal ? rect.insetBy(dx: -grow, dy: 0) : rect.insetBy(dx: 0, dy: -grow)
-		assert(abs(wide.midX - rect.midX) < 0.5, "widening keeps the centre")
-		assert((horizontal ? wide.width : wide.height) >= thickness - 0.5, "it's thick enough")
+		precondition(abs(wide.midX - rect.midX) < 0.5, "widening keeps the centre")
+		precondition(
+			(horizontal ? wide.width : wide.height) >= thickness - 0.5, "it's thick enough")
 		return wide
 	}
 
@@ -96,10 +99,10 @@ extension SwitcherController: TilingCoordinatorDelegate {
 		guard let layout = tiling.layout(for: SwitcherPanel.screenUnderPointer(), windows: [])
 		else { return nil }
 		let ids = layout.paneIDs
-		assert(Set(ids).count == ids.count, "a window is in a layout once")
+		precondition(Set(ids).count == ids.count, "a window is in a layout once")
 		let number = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
 		let slots = layout.mapPanes { number[$0] ?? 0 }
-		assert(slots.paneIDs == Array(ids.indices), "slots are numbered in order")
+		precondition(slots.paneIDs == Array(ids.indices), "slots are numbered in order")
 		return slots
 	}
 
@@ -112,14 +115,14 @@ extension SwitcherController: TilingCoordinatorDelegate {
 		guard isActive else { return false }
 		let height = NSScreen.screens.first?.frame.height ?? 0
 		let appKit = CGPoint(x: point.x, y: height - point.y)
-		assert(height > 0, "there's a main screen to measure from")
+		precondition(height > 0, "there's a main screen to measure from")
 		if let frame = panelFrame, frame.contains(appKit) { return false }
 		// The board's tiles have a menu of their own.
 		if isOnBoard(appKit) { return false }
 		if settingsPanel.isVisible, settingsPanel.frame?.contains(appKit) == true { return false }
 		// Off by default: a right-click normally belongs to the app under the pointer.
-		guard Settings.tilingRightClickUndo else { return false }
-		assert(!isOnBoard(appKit), "the board's own right-clicks open its menu")
+		guard settings.tilingRightClickUndo else { return false }
+		precondition(!isOnBoard(appKit), "the board's own right-clicks open its menu")
 		undoTiling()
 		return true
 	}

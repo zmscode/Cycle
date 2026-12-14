@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// The little borderless window a grip lives in. It never takes focus, so dragging a
 /// divider leaves the app in front as it was.
@@ -26,8 +27,8 @@ final class DividerHandlePanel: NSPanel {
 			level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 2)
 		}
 		contentView = handle
-		assert(!hidesOnDeactivate, "grips stay while another app is active")
-		assert(contentView === handle, "the panel shows its grip")
+		precondition(!hidesOnDeactivate, "grips stay while another app is active")
+		precondition(contentView === handle, "the panel shows its grip")
 	}
 
 	override var canBecomeKey: Bool { false }

@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A preset in settings: its picture, name and keyboard shortcut; click to show or hide it

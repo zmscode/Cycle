@@ -1,4 +1,5 @@
-// R5 exception: `makeBody` is this style's `body`; it describes a view and holds no logic.
+// P5 exception: `makeBody` is this style's `body`; it describes a view and holds no logic.
+import CycleCore
 import SwiftUI
 
 /// The editor's capsule buttons: plain, prominent (Save) or destructive (Delete).

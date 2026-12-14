@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// Close, minimize and full screen as traffic lights, then quit after a hairline, in a

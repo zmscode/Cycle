@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// "Accessibility · Allowed" with a green or orange status dot.

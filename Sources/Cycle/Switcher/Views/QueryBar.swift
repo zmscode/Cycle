@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// What's been typed to filter the windows, shown at the top of the switcher only while

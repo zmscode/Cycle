@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 import RiftCore
 
 /// Grips in the gaps between tiled windows on the real screen: drag one to resize the
@@ -11,7 +12,7 @@ extension TilingCoordinator {
 	private static let minimumGripThickness: CGFloat = 14
 
 	func setUpDividers() {
-		assert(screenDividers.delegate == nil, "the grips are wired once")
+		precondition(screenDividers.delegate == nil, "the grips are wired once")
 		screenDividers.delegate = self
 		let center = NSWorkspace.shared.notificationCenter
 		for name in [
@@ -30,35 +31,43 @@ extension TilingCoordinator {
 		) { [weak self] _ in
 			MainActor.assumeIsolated { self?.refreshDividersSoon() }
 		}
-		assert(screenDividers.delegate === self, "grip drags resize the windows")
+		precondition(screenDividers.delegate === self, "grip drags resize the windows")
 	}
 
 	/// Redraws every grip shortly (several changes in a row redraw once).
 	func refreshDividersSoon() {
-		NSObject.cancelPreviousPerformRequests(withTarget: DividerRefresh.shared)
-		DividerRefresh.shared.action = { [weak self] in self?.refreshDividers() }
-		DividerRefresh.shared.perform(#selector(DividerRefresh.fire), with: nil, afterDelay: 0.15)
+		dividerWork?.cancel()
+		let work = DispatchWorkItem { [weak self] in
+			MainActor.assumeIsolated { self?.refreshDividers() }
+		}
+		dividerWork = work
+		precondition(!work.isCancelled, "the latest refresh is the one that runs")
+		// A debounce: one redraw once the changes stop.
+		DispatchQueue.main.asyncAfter(deadline: .now() + Self.dividerSettle, execute: work)
 	}
+
+	/// How long the layouts are still before the grips are redrawn.
+	static let dividerSettle: TimeInterval = 0.15
 
 	private func refreshDividers() {
 		guard resize == nil else { return }
-		guard Settings.tilingShowsDividers else { return screenDividers.hideAll() }
-		assert(Thread.isMainThread, "grips are AppKit windows")
+		guard settings.tilingShowsDividers else { return screenDividers.hideAll() }
+		precondition(Thread.isMainThread, "grips are AppKit windows")
 		let order = Self.onScreenOrder()
 		var items: [DividerHandleItem] = []
 		for display in store.remembered.keys {
 			items += dividerItems(for: display, layout: store.layout(for: display), order: order)
 		}
-		assert(Set(items.map(\.splitID)).count == items.count, "one grip per split")
+		precondition(Set(items.map(\.splitID)).count == items.count, "one grip per split")
 		screenDividers.show(items)
 	}
 
 	/// Moves `display`'s grips to `layout` (mid-drag).
 	func showDividers(for display: String, layout: RiftLayout<CGWindowID>?) {
-		guard Settings.tilingShowsDividers else { return }
-		assert(resize != nil, "grips follow the layout only mid-drag")
+		guard settings.tilingShowsDividers else { return }
+		precondition(resize != nil, "grips follow the layout only mid-drag")
 		let items = dividerItems(for: display, layout: layout, order: Self.onScreenOrder())
-		assert(items.allSatisfy { $0.display == display }, "only this display's grips move")
+		precondition(items.allSatisfy { $0.display == display }, "only this display's grips move")
 		screenDividers.show(items, replacing: display)
 	}
 
@@ -69,10 +78,11 @@ extension TilingCoordinator {
 		let tiled = Set(layout.paneIDs.filter { !TilingSlot.isPlaceholder($0) })
 		// No tiled window on screen here: nothing to resize.
 		guard let front = order.first(where: tiled.contains) else { return [] }
-		let board = TilingBoard.offscreen(on: screen, layout: layout)
+		let board = TilingBoard.offscreen(
+			on: screen, layout: layout, options: settings.tilingOptions)
 		let height = NSScreen.screens.first?.frame.height ?? 0
-		assert(height > 0, "there's a main screen to measure from")
-		assert(tiled.contains(front), "grips sit above a window of this layout")
+		guard height > 0 else { return [] }
+		precondition(tiled.contains(front), "grips sit above a window of this layout")
 		return (board.geometry?.dividers ?? []).map { divider in
 			let rect = divider.hitRect(thickness: Self.minimumGripThickness)
 			return DividerHandleItem(
@@ -91,8 +101,8 @@ extension TilingCoordinator {
 			guard (entry[kCGWindowLayer as String] as? Int) == 0 else { return nil }
 			return entry[kCGWindowNumber as String] as? CGWindowID
 		}
-		assert(order.count <= info.count, "at most one ID per window")
-		assert(!order.contains(kCGNullWindowID), "every window has an ID")
+		precondition(order.count <= info.count, "at most one ID per window")
+		precondition(!order.contains(kCGNullWindowID), "every window has an ID")
 		return order
 	}
 }
@@ -108,16 +118,5 @@ extension TilingCoordinator: DividerHandlesDelegate {
 
 	func dividerReset(_ item: DividerHandleItem) {
 		resetDivider(display: item.display, splitID: item.splitID)
-	}
-}
-
-/// A target for a delayed, cancellable call (`perform(_:afterDelay:)` needs an object).
-@MainActor
-final class DividerRefresh: NSObject {
-	static let shared = DividerRefresh()
-	var action: (() -> Void)?
-
-	@objc func fire() {
-		action?()
 	}
 }

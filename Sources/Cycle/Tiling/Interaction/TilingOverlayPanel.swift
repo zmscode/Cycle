@@ -1,11 +1,20 @@
 import AppKit
+import CycleCore
 import SwiftUI
 
 /// A click-through window over the switcher's screen while a window is dragged: it shows
 /// the tiling board under the switcher and the dragged window following the pointer. It
 /// ignores the mouse, so the drag stays with the switcher panel, where it began.
+/// Hears when the overlay's animations finish.
+@MainActor
+protocol TilingOverlayDelegate: AnyObject {
+	/// The windows dropped with `serial` where they couldn't land have faded out.
+	func evaporationFinished(serial: Int)
+}
+
 @MainActor
 final class TilingOverlayPanel {
+	weak var delegate: (any TilingOverlayDelegate)?
 	private let state: SwitcherState
 	private var panel: NSPanel?
 	/// The screen the overlay covers, in AppKit coordinates.
@@ -26,9 +35,9 @@ final class TilingOverlayPanel {
 		let panel = self.panel ?? makePanel()
 		self.panel = panel
 		panel.setFrame(screen.frame, display: false)
-		assert(panel.ignoresMouseEvents, "the drag stays with the switcher panel")
+		precondition(panel.ignoresMouseEvents, "the drag stays with the switcher panel")
 		panel.orderFrontRegardless()
-		assert(screenFrame == screen.frame, "the overlay covers the switcher's screen")
+		precondition(screenFrame == screen.frame, "the overlay covers the switcher's screen")
 		return placement(picturing: screen, below: switcher, presets: presets)
 	}
 
@@ -40,9 +49,9 @@ final class TilingOverlayPanel {
 		var placement = Self.placement(
 			frame: screenFrame, visible: screenVisible, pictured: pictured.visibleFrame,
 			switcher: switcher, presets: presets)
-		assert(screenFrame.width > 0, "the overlay covers a screen")
+		precondition(screenFrame.width > 0, "the overlay covers a screen")
 		placement.displays = Self.displayChips(in: placement)
-		assert(placement.displays.count <= NSScreen.screens.count, "one chip per display")
+		precondition(placement.displays.count <= NSScreen.screens.count, "one chip per display")
 		return placement
 	}
 
@@ -67,9 +76,9 @@ final class TilingOverlayPanel {
 					rect: CGRect(x: x, y: y, width: width, height: height)), at: 0)
 			x -= spacing
 		}
-		assert(chips.count <= screens.count, "at most one chip per display")
+		precondition(chips.count <= screens.count, "at most one chip per display")
 		let ordered = zip(chips, chips.dropFirst()).allSatisfy { $0.rect.maxX <= $1.rect.minX }
-		assert(ordered, "the chips run left to right, like the displays")
+		precondition(ordered, "the chips run left to right, like the displays")
 		return chips
 	}
 
@@ -104,7 +113,8 @@ final class TilingOverlayPanel {
 		presets: [TilingPreset]
 	) -> BoardPlacement {
 		let pictured = pictured ?? visible
-		assert(frame.contains(visible) || visible.isEmpty, "the visible area is on the screen")
+		precondition(
+			frame.contains(visible) || visible.isEmpty, "the visible area is on the screen")
 		let aspect = pictured.height / max(pictured.width, 1)
 		// Tall displays get a narrower card, so it fits under the switcher.
 		let width = min(
@@ -155,8 +165,8 @@ final class TilingOverlayPanel {
 			return PresetChip(
 				preset: preset, rect: CGRect(x: x, y: chipY, width: chipWidth, height: chipHeight))
 		}
-		assert(chips.count == presets.count, "one chip per preset")
-		assert(card.contains(board.insetBy(dx: 1, dy: 1)), "the board sits on its card")
+		precondition(chips.count == presets.count, "one chip per preset")
+		precondition(card.contains(board.insetBy(dx: 1, dy: 1)), "the board sits on its card")
 		return BoardPlacement(card: card, screen: board, chips: chips)
 	}
 
@@ -174,11 +184,14 @@ final class TilingOverlayPanel {
 		panel.hasShadow = false
 		panel.ignoresMouseEvents = true
 		panel.animationBehavior = .none
-		let host = NSHostingView(rootView: TilingOverlayView(state: state))
+		let host = NSHostingView(
+			rootView: TilingOverlayView(state: state) { [weak self] serial in
+				self?.delegate?.evaporationFinished(serial: serial)
+			})
 		host.sizingOptions = []
 		panel.contentView = host
-		assert(panel.ignoresMouseEvents, "the overlay is click-through")
-		assert(panel.level > .popUpMenu, "the overlay is above the switcher")
+		precondition(panel.ignoresMouseEvents, "the overlay is click-through")
+		precondition(panel.level > .popUpMenu, "the overlay is above the switcher")
 		return panel
 	}
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// Card actions (close, minimize, hide, quit, full screen) and re-reading windows after
 /// they change.
@@ -11,8 +12,10 @@ extension SwitcherController {
 			phase == .active,
 			let window = id.flatMap({ id in state.windows.first { $0.id == id } }) ?? state.selected
 		else { return }
-		assert(window.id != 0 || window.isWindowless, "only windowless apps have no window ID")
-		assert(state.allWindows.contains { $0.id == window.id }, "the action's window is listed")
+		precondition(
+			window.id != 0 || window.isWindowless, "only windowless apps have no window ID")
+		precondition(
+			state.allWindows.contains { $0.id == window.id }, "the action's window is listed")
 		switch action {
 		case .quit:
 			WindowActions.quit(window)
@@ -39,7 +42,7 @@ extension SwitcherController {
 	func remove(where predicate: (SwitcherWindow) -> Bool) {
 		let windows = state.windows
 		let index = windows.firstIndex { $0.id == state.selectedID } ?? 0
-		assert(index <= windows.count, "the selection is in the list or the list is empty")
+		precondition(index <= windows.count, "the selection is in the list or the list is empty")
 		state.allWindows.removeAll(where: predicate)
 		state.windows.removeAll(where: predicate)
 		if state.allWindows.isEmpty {
@@ -49,30 +52,35 @@ extension SwitcherController {
 		if !state.windows.isEmpty {
 			state.selectedID = state.windows[min(index, state.windows.count - 1)].id
 		}
-		assert(state.windows.count <= windows.count, "removing never adds windows")
+		precondition(state.windows.count <= windows.count, "removing never adds windows")
 		panel.relayout()
 	}
+
+	/// How long an app is given to act on a minimize, hide or move before Cycle looks.
+	static let appReactionTime: TimeInterval = 0.3
 
 	/// Minimize / hide change what a card shows; re-read the list after the app reacts.
 	func refreshSoon() {
 		let thisGeneration = generation
 		let selected = state.selectedID
-		assert(phase == .active, "only a shown session is refreshed")
-		// The app takes a moment to apply minimize or hide; reading at once sees the old state.
-		DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+		precondition(phase == .active, "only a shown session is refreshed")
+		// P2 exception: the app takes a moment to apply minimize or hide, and reading at once
+		// sees the old state. Hide has an event, minimize an AX one per window; this one
+		// re-read covers both, and a late answer only leaves a card's flag stale.
+		DispatchQueue.main.asyncAfter(deadline: .now() + Self.appReactionTime) { [weak self] in
 			guard let self, self.phase == .active, self.generation == thisGeneration else {
 				return
 			}
 			let count = self.state.windows.count
 			var windows = WindowEnumerator.snapshot(
-				order: self.mru, includeWindowless: Settings.showWindowlessApps)
-			if Settings.currentSpaceOnly { windows.removeAll { $0.isOnOtherSpace } }
+				order: self.mru, includeWindowless: settings.showWindowlessApps)
+			if settings.currentSpaceOnly { windows.removeAll { $0.isOnOtherSpace } }
 			// Keep the session's order; only refresh flags.
 			let byID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 			self.state.allWindows = self.state.allWindows.map { byID[$0.id] ?? $0 }
 			self.state.windows = self.state.windows.map { byID[$0.id] ?? $0 }
 			self.state.selectedID = selected
-			assert(self.state.windows.count == count, "a refresh keeps the session's windows")
+			precondition(self.state.windows.count == count, "a refresh keeps the session's windows")
 		}
 	}
 
@@ -80,25 +88,26 @@ extension SwitcherController {
 	/// take their new shapes) and capture them again.
 	func windowsMoved(_ ids: [CGWindowID]) {
 		let thisGeneration = generation
-		assert(Set(ids).count == ids.count, "each moved window is listed once")
-		// Apps redraw after a move; reading at once captures the old shape.
-		DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+		precondition(Set(ids).count == ids.count, "each moved window is listed once")
+		// P2 exception: apps redraw after a move, and no event says when they're done;
+		// capturing at once gets the old shape. A late redraw only leaves a stale preview.
+		DispatchQueue.main.asyncAfter(deadline: .now() + Self.appReactionTime) { [weak self] in
 			guard let self, self.phase == .active, self.generation == thisGeneration else {
 				return
 			}
 			let count = self.state.allWindows.count
 			let fresh = WindowEnumerator.snapshot(
-				order: self.mru, includeWindowless: Settings.showWindowlessApps)
+				order: self.mru, includeWindowless: settings.showWindowlessApps)
 			let byID = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 			self.state.recentOrder = self.state.recentOrder.map { byID[$0.id] ?? $0 }
 			self.state.allWindows = self.state.allWindows.map { byID[$0.id] ?? $0 }
 			self.state.windows = self.state.windows.map { byID[$0.id] ?? $0 }
-			assert(self.state.allWindows.count == count, "a re-read keeps the session's windows")
+			precondition(
+				self.state.allWindows.count == count, "a re-read keeps the session's windows")
 			self.panel.relayout()
 			self.thumbnails.capture(ids, best: false, maxAge: 0) { [weak self] id, captured in
 				guard let self, self.generation == thisGeneration else { return }
-				self.state.images[id] = captured.image
-				self.state.tints[id] = captured.tint
+				self.showCapture(captured, for: id)
 			}
 		}
 	}

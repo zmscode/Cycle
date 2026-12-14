@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// The event tap's keys: Tab and the modifier drive the session, arrows move, typing
 /// filters, Escape backs out one step at a time.
@@ -16,9 +17,10 @@ extension SwitcherController: KeyboardTapDelegate {
 		let key = KeyPress(
 			keyCode: CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode)),
 			flags: event.flags,
-			modifier: ownsKeyboard ? sessionModifier : Settings.modifier)
-		assert(key.modifier == sessionModifier || !ownsKeyboard, "a session keeps its modifier")
-		assert(ownsKeyboard || phase != .active, "an active session owns the keyboard")
+			modifier: ownsKeyboard ? sessionModifier : settings.modifier)
+		precondition(
+			key.modifier == sessionModifier || !ownsKeyboard, "a session keeps its modifier")
+		precondition(ownsKeyboard || phase != .active, "an active session owns the keyboard")
 		switch type {
 		case .flagsChanged:
 			// Releasing the initializer commits the highlighted window. The release itself
@@ -65,7 +67,7 @@ extension SwitcherController: KeyboardTapDelegate {
 		if isTyping, key.keyCode != Key.escape {
 			return false
 		}
-		assert(phase != .idle, "only a session owns the keyboard")
+		precondition(phase != .idle, "only a session owns the keyboard")
 		// Until the list arrives only navigation and Escape mean anything.
 		if phase == .loading {
 			loadingKeyDown(key.keyCode)
@@ -77,7 +79,7 @@ extension SwitcherController: KeyboardTapDelegate {
 	}
 
 	private func loadingKeyDown(_ keyCode: CGKeyCode) {
-		assert(phase == .loading, "the list is still on its way")
+		precondition(phase == .loading, "the list is still on its way")
 		switch keyCode {
 		case Key.escape: cancel()
 		case Key.returnKey, Key.keypadEnter: commit()
@@ -87,11 +89,11 @@ extension SwitcherController: KeyboardTapDelegate {
 		case Key.down: move(.down)
 		default: break
 		}
-		assert(phase != .active, "keys never finish loading the list")
+		precondition(phase != .active, "keys never finish loading the list")
 	}
 
 	private func sessionKeyDown(_ key: KeyPress, _ event: CGEvent) {
-		assert(phase == .active, "the list has arrived")
+		precondition(phase == .active, "the list has arrived")
 		let before = generation
 		switch key.keyCode {
 		case Key.escape: escape()
@@ -120,7 +122,7 @@ extension SwitcherController: KeyboardTapDelegate {
 				setQuery(state.searchQuery + text)
 			}
 		}
-		assert(generation >= before, "generations only move forward")
+		precondition(generation >= before, "generations only move forward")
 	}
 
 	/// Escape backs out one step: the drag, settings, the query, the marks, the session.
@@ -129,7 +131,7 @@ extension SwitcherController: KeyboardTapDelegate {
 		if state.drag != nil {
 			dragTracker.reset()
 			cancelDrag()
-			assert(state.drag == nil, "the drag is dropped")
+			precondition(state.drag == nil, "the drag is dropped")
 		} else if state.isShowingSettings {
 			closeSettings()
 		} else if !state.searchQuery.isEmpty {
@@ -139,13 +141,13 @@ extension SwitcherController: KeyboardTapDelegate {
 		} else {
 			cancel()
 		}
-		assert(state.markedIDs.count <= before, "escape never marks a window")
+		precondition(state.markedIDs.count <= before, "escape never marks a window")
 	}
 
 	private func scrollWheel(_ event: CGEvent) -> Bool {
-		assert(event.type == .scrollWheel, "only wheel events scroll")
+		precondition(event.type == .scrollWheel, "only wheel events scroll")
 		guard ownsKeyboard else { return false }
-		assert(phase != .idle, "only a session owns the keyboard")
+		precondition(phase != .idle, "only a session owns the keyboard")
 		// Over a list too long for the panel, the wheel scrolls the list itself (so the
 		// window wanted can be found and clicked), unless it's rotating dragged windows
 		// through a preset's slots.
@@ -155,7 +157,7 @@ extension SwitcherController: KeyboardTapDelegate {
 			return false
 		}
 		scrolled(event)
-		assert(ownsKeyboard || phase == .idle, "scrolling ends a session only by committing")
+		precondition(ownsKeyboard || phase == .idle, "scrolling ends a session only by committing")
 		// Swallowed, so the window underneath doesn't scroll as well.
 		return true
 	}
@@ -183,8 +185,8 @@ extension SwitcherController: KeyboardTapDelegate {
 		let others: [CGEventFlags] = [.maskCommand, .maskAlternate, .maskControl].filter {
 			$0 != modifier.flag
 		}
-		assert(others.count < 3, "the initializer is one of the primary modifiers")
-		assert(!others.contains(modifier.flag), "the initializer itself is allowed")
+		precondition(others.count < 3, "the initializer is one of the primary modifiers")
+		precondition(!others.contains(modifier.flag), "the initializer itself is allowed")
 		return others.allSatisfy { !flags.contains($0) }
 	}
 
@@ -197,12 +199,14 @@ extension SwitcherController: KeyboardTapDelegate {
 	static func typedText(_ event: CGEvent) -> String? {
 		var length = 0
 		var chars = [UniChar](repeating: 0, count: 8)
-		event.keyboardGetUnicodeString(
-			maxStringLength: 8, actualStringLength: &length, unicodeString: &chars)
-		guard length > 0 else { return nil }
-		assert(length <= chars.count, "the event fills at most the buffer it was given")
-		let text = String(utf16CodeUnits: chars, count: length)
-		assert(text.utf16.count == length, "every unit read is kept")
+		// P9 exception: the event copies its text into a local buffer it's told the size of.
+		unsafe event.keyboardGetUnicodeString(
+			maxStringLength: chars.count, actualStringLength: &length, unicodeString: &chars)
+		// The event says how much it filled; never read past the buffer whatever it says.
+		let count = min(length, chars.count)
+		guard count > 0 else { return nil }
+		let text = String(decoding: chars.prefix(count), as: UTF16.self)
+		precondition(text.utf16.count == count, "every unit read is kept")
 		return text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
 			? text : nil
 	}

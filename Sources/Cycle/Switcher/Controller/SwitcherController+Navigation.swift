@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// Moving the selection: Tab steps, arrows move by position, scrolling glides, ` stays
 /// within the app.
@@ -11,10 +12,10 @@ extension SwitcherController {
 		guard phase == .active else { return }
 		let windows = state.windows
 		guard !windows.isEmpty else { return }
-		assert(abs(delta) <= windows.count, "a step moves less than a lap")
+		precondition(abs(delta) <= windows.count, "a step moves less than a lap")
 		let index = windows.firstIndex { $0.id == state.selectedID } ?? 0
 		state.selectedID = windows[(index + delta + windows.count) % windows.count].id
-		assert(state.selected != nil, "the step lands on a listed window")
+		precondition(state.selected != nil, "the step lands on a listed window")
 	}
 
 	/// Moves the selection by position on screen: left and right stay on the current row
@@ -33,7 +34,7 @@ extension SwitcherController {
 			let column = rows[rowIndex].firstIndex(where: { $0.index == current })
 		else { return step(direction == .left || direction == .up ? -1 : 1) }
 		let row = rows[rowIndex]
-		assert(row.indices.contains(column), "the column is in its row")
+		precondition(row.indices.contains(column), "the column is in its row")
 
 		let target: Int?
 		switch direction {
@@ -52,7 +53,7 @@ extension SwitcherController {
 		if let target, state.windows.indices.contains(target) {
 			state.selectedID = state.windows[target].id
 		}
-		assert(state.selected != nil, "moving keeps a window selected")
+		precondition(state.selected != nil, "moving keeps a window selected")
 	}
 
 	/// The scroll wheel steps through windows: down (or right) for the next one, up (or
@@ -68,7 +69,7 @@ extension SwitcherController {
 			? { [weak self] delta in self?.state.drag?.slotOffset += delta }
 			: { [weak self] delta in self?.step(delta) }
 		let rotating = state.drag?.rotatesSlots == true
-		assert(scrollStepDistance > 0, "a step needs some distance, or the loop never ends")
+		precondition(scrollStepDistance > 0, "a step needs some distance, or the loop never ends")
 		let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
 		if continuous {
 			let momentum = event.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0
@@ -84,9 +85,9 @@ extension SwitcherController {
 				scrollRemainder -= scrollRemainder > 0 ? scrollStepDistance : -scrollStepDistance
 				// Rotating slots is a discrete change worth feeling; stepping through windows
 				// happens too often for a tick each time.
-				if rotating { Haptics.confirm() }
+				if rotating { Haptics.confirm(if: settings.haptics) }
 			}
-			assert(abs(scrollRemainder) < scrollStepDistance, "whole steps are taken")
+			precondition(abs(scrollRemainder) < scrollStepDistance, "whole steps are taken")
 		} else {
 			let lines = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
 			guard lines != 0 else { return }
@@ -104,9 +105,9 @@ extension SwitcherController {
 		let siblings = state.windows.filter { $0.pid == selected.pid }
 		guard siblings.count > 1, let i = siblings.firstIndex(where: { $0.id == selected.id })
 		else { return }
-		assert(abs(delta) <= siblings.count, "a step moves less than a lap")
+		precondition(abs(delta) <= siblings.count, "a step moves less than a lap")
 		state.selectedID = siblings[(i + delta + siblings.count) % siblings.count].id
-		assert(state.selected?.pid == selected.pid, "the step stays within the app")
+		precondition(state.selected?.pid == selected.pid, "the step stays within the app")
 	}
 
 	func select(_ id: CGWindowID) { state.selectedID = id }

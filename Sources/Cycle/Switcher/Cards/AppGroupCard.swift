@@ -1,9 +1,10 @@
+import CycleCore
 import SwiftUI
 
 /// An app's group: a large icon, its name and window count, and its windows as tiles.
 /// The group brightens while one of its windows is selected.
 struct AppGroupCard: View {
-	let group: WindowGroup
+	let group: SwitcherGroup
 	let state: SwitcherState
 	let metrics: SwitcherLayout
 	let selection: Namespace.ID

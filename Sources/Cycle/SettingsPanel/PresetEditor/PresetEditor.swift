@@ -1,3 +1,4 @@
+import CycleCore
 import RiftCore
 import SwiftUI
 
@@ -7,6 +8,8 @@ struct PresetEditor: View {
 	@Binding var draft: PresetDraft
 	/// The screen's tiled layout, to start from (nil when nothing's tiled).
 	let currentLayout: RiftLayout<Int>?
+	/// The main window's share, for the built-in presets' pictures and starts.
+	let mainShare: Double
 	let onSave: () -> Void
 	let onCancel: () -> Void
 	let onDelete: () -> Void
@@ -32,8 +35,9 @@ struct PresetEditor: View {
 	}
 
 	private var header: some View {
-		assert(draft.slotCount >= 1, "a preset has at least one slot")
-		assert(draft.slotCount <= PresetDraft.maximumSlots, "the count shows at most the limit")
+		precondition(draft.slotCount >= 1, "a preset has at least one slot")
+		precondition(
+			draft.slotCount <= PresetDraft.maximumSlots, "the count shows at most the limit")
 		return HStack(spacing: 8) {
 			Image(systemName: "square.grid.3x2.fill")
 				.foregroundStyle(Theme.Colors.mark)
@@ -56,8 +60,8 @@ struct PresetEditor: View {
 	}
 
 	private var startingPoints: some View {
-		assert(!BuiltinPreset.allCases.isEmpty, "there are built-ins to start from")
-		assert(currentLayout.map { !$0.paneIDs.isEmpty } ?? true, "a tiled screen has panes")
+		precondition(!BuiltinPreset.allCases.isEmpty, "there are built-ins to start from")
+		precondition(currentLayout.map { !$0.paneIDs.isEmpty } ?? true, "a tiled screen has panes")
 		let screen = currentLayout.map {
 			TilingPreset(id: "screen", title: "", shape: .custom($0))
 		}
@@ -68,13 +72,16 @@ struct PresetEditor: View {
 			ScrollView(.horizontal, showsIndicators: false) {
 				HStack(spacing: 8) {
 					if let currentLayout, let screen {
-						PresetStartChip(title: "This Screen", preset: screen) {
+						PresetStartChip(title: "This Screen", preset: screen, mainShare: mainShare)
+						{
 							start(from: currentLayout)
 						}
 					}
 					ForEach(BuiltinPreset.allCases) { preset in
-						PresetStartChip(title: preset.title, preset: .builtin(preset)) {
-							start(from: preset.layout(mainShare: Settings.tilingMainShare))
+						PresetStartChip(
+							title: preset.title, preset: .builtin(preset), mainShare: mainShare
+						) {
+							start(from: preset.layout(mainShare: mainShare))
 						}
 					}
 				}
@@ -83,8 +90,8 @@ struct PresetEditor: View {
 	}
 
 	private var buttons: some View {
-		assert(!draft.id.isEmpty, "Save needs the preset's ID")
-		assert(draft.isNew || draft.replacing == nil, "only a new copy replaces a built-in")
+		precondition(!draft.id.isEmpty, "Save needs the preset's ID")
+		precondition(draft.isNew || draft.replacing == nil, "only a new copy replaces a built-in")
 		return HStack(spacing: 6) {
 			if !draft.isNew {
 				Button("Delete", role: .destructive, action: onDelete)

@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A window on the board, in its place now or where the drop would put it.
@@ -72,8 +73,8 @@ struct BoardTile: View {
 			case .lifted: 0.35
 			case .incoming: 1.0
 			}
-		assert(opacity > 0, "every tile stays visible")
-		assert(opacity <= 1, "opacity is a fraction")
+		precondition(opacity > 0, "every tile stays visible")
+		precondition(opacity <= 1, "opacity is a fraction")
 		return opacity
 	}
 }

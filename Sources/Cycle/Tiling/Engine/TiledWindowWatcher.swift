@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CycleCore
 
 /// Hears what happens to tiled windows.
 @MainActor
@@ -7,6 +8,9 @@ protocol TiledWindowWatcherDelegate: AnyObject {
 	func windowDestroyed(_ id: CGWindowID)
 	/// Moved or resized (by Cycle or by the user: the delegate tells them apart).
 	func windowChanged(_ id: CGWindowID)
+	/// An app being awaited opened a window or retitled one: time to look for its
+	/// remembered windows.
+	func windowsAppeared(in pid: pid_t)
 }
 
 /// Tells Cycle when a tiled window closes, moves or resizes, through an Accessibility
@@ -18,6 +22,44 @@ final class TiledWindowWatcher {
 	private var observers: [pid_t: AXObserver] = [:]
 	private var watched: [CGWindowID: (pid: pid_t, element: AXUIElement, token: WatchToken)] =
 		[:]
+	/// Apps whose windows are wanted as they open (to restore them), by pid.
+	private var awaiting: [pid_t: (element: AXUIElement, token: WatchToken)] = [:]
+
+	/// The most apps awaited at once: more than any login or workspace opens.
+	static let awaitingMax = 64
+
+	/// What an awaited app reports: a new window, and a window's title (which often comes
+	/// after the window, and is what remembered windows are matched by).
+	private static let appearances = [kAXWindowCreatedNotification, kAXTitleChangedNotification]
+
+	var awaitedApps: Set<pid_t> { Set(awaiting.keys) }
+
+	/// Reports `pid`'s windows as they open, until `stopAwaiting`.
+	func awaitWindows(of pid: pid_t) {
+		guard awaiting[pid] == nil, awaiting.count < Self.awaitingMax,
+			let observer = observer(for: pid)
+		else { return }
+		let element = AXUIElementCreateApplication(pid)
+		let token = WatchToken(watcher: self, id: kCGNullWindowID, pid: pid)
+		// P9 exception: as in `watch`, the token is the refcon, kept alive by `awaiting`.
+		let refcon = unsafe Unmanaged.passUnretained(token).toOpaque()
+		var any = false
+		for name in Self.appearances {
+			any = unsafe observer.add(name, on: element, refcon: refcon) || any
+		}
+		guard any else { return dropIdleObservers() }
+		awaiting[pid] = (element, token)
+		precondition(awaiting.count <= Self.awaitingMax, "the apps awaited are bounded")
+	}
+
+	func stopAwaiting(_ pid: pid_t) {
+		guard let entry = awaiting.removeValue(forKey: pid) else { return }
+		if let observer = observers[pid] {
+			for name in Self.appearances { observer.remove(name, on: entry.element) }
+		}
+		dropIdleObservers()
+		precondition(awaiting[pid] == nil, "the app is no longer awaited")
+	}
 
 	/// Starts watching `window`, if it isn't watched already.
 	func watch(_ window: SwitcherWindow) {
@@ -26,17 +68,18 @@ final class TiledWindowWatcher {
 		else { return }
 		// The token rides along as the refcon; `watched` keeps it alive until the
 		// notifications are removed.
-		let token = WatchToken(watcher: self, id: window.id)
-		let refcon = Unmanaged.passUnretained(token).toOpaque()
-		let result = AXObserverAddNotification(
-			observer, element, kAXUIElementDestroyedNotification as CFString, refcon)
-		guard result == .success || result == .notificationAlreadyRegistered else { return }
+		let token = WatchToken(watcher: self, id: window.id, pid: window.pid)
+		// P9 exception: an AX notification carries its context only as a raw pointer. The
+		// pointer is unretained, and `watched` holds the token for as long as it's registered.
+		let refcon = unsafe Unmanaged.passUnretained(token).toOpaque()
+		guard unsafe observer.add(kAXUIElementDestroyedNotification, on: element, refcon: refcon)
+		else { return }
 		for name in Self.changes {
-			AXObserverAddNotification(observer, element, name as CFString, refcon)
+			unsafe observer.add(name, on: element, refcon: refcon)
 		}
 		watched[window.id] = (window.pid, element, token)
-		assert(observers[window.pid] != nil, "the app's observer is running")
-		assert(watched[window.id]?.token.id == window.id, "the token names its window")
+		precondition(observers[window.pid] != nil, "the app's observer is running")
+		precondition(watched[window.id]?.token.id == window.id, "the token names its window")
 	}
 
 	/// A watched window's frame now, read through Accessibility.
@@ -45,8 +88,7 @@ final class TiledWindowWatcher {
 			let origin = element.pointAttribute(kAXPositionAttribute),
 			let size = element.sizeAttribute(kAXSizeAttribute)
 		else { return nil }
-		assert(size.width >= 0, "a window's width is never negative")
-		assert(size.height >= 0, "a window's height is never negative")
+		precondition(size.width >= 0, "sizeAttribute refuses negative widths")
 		return CGRect(origin: origin, size: size)
 	}
 
@@ -56,22 +98,31 @@ final class TiledWindowWatcher {
 	func keep(only ids: Set<CGWindowID>) {
 		for (id, entry) in watched where !ids.contains(id) {
 			if let observer = observers[entry.pid] {
-				AXObserverRemoveNotification(
-					observer, entry.element, kAXUIElementDestroyedNotification as CFString)
+				observer.remove(kAXUIElementDestroyedNotification, on: entry.element)
 				for name in Self.changes {
-					AXObserverRemoveNotification(observer, entry.element, name as CFString)
+					observer.remove(name, on: entry.element)
 				}
 			}
 			watched[id] = nil
 		}
-		let pids = Set(watched.values.map(\.pid))
+		dropIdleObservers()
+		precondition(watched.keys.allSatisfy(ids.contains), "only `ids` are still watched")
+	}
+
+	/// Lets go of the observers of apps with nothing watched or awaited.
+	private func dropIdleObservers() {
+		let pids = Set(watched.values.map(\.pid)).union(awaiting.keys)
 		for (pid, observer) in observers where !pids.contains(pid) {
 			CFRunLoopRemoveSource(
 				CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
 			observers[pid] = nil
 		}
-		assert(watched.keys.allSatisfy(ids.contains), "only `ids` are still watched")
-		assert(Set(observers.keys) == Set(watched.values.map(\.pid)), "no idle observers")
+		precondition(Set(observers.keys).isSubset(of: pids), "no idle observers")
+	}
+
+	fileprivate func appeared(in pid: pid_t) {
+		guard awaiting[pid] != nil else { return }
+		delegate?.windowsAppeared(in: pid)
 	}
 
 	fileprivate func changed(_ id: CGWindowID) {
@@ -87,14 +138,17 @@ final class TiledWindowWatcher {
 	private func observer(for pid: pid_t) -> AXObserver? {
 		if let observer = observers[pid] { return observer }
 		guard pid > 0 else { return nil }
-		assert(observers[pid] == nil, "one observer per app")
+		precondition(observers[pid] == nil, "one observer per app")
 		var observer: AXObserver?
-		guard AXObserverCreate(pid, windowNotification, &observer) == .success, let observer else {
+		// P9 exception: the AX observer API takes a C callback, whose context is a raw pointer.
+		guard unsafe AXObserverCreate(pid, windowNotification, &observer) == .success,
+			let observer
+		else {
 			return nil
 		}
 		CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
 		observers[pid] = observer
-		assert(observers.count >= 1, "the new observer is kept")
+		precondition(observers.count >= 1, "the new observer is kept")
 		return observer
 	}
 }
@@ -104,11 +158,14 @@ final class TiledWindowWatcher {
 @MainActor
 private final class WatchToken {
 	weak var watcher: TiledWindowWatcher?
+	/// The window watched, or no window for an app being awaited.
 	let id: CGWindowID
+	let pid: pid_t
 
-	init(watcher: TiledWindowWatcher, id: CGWindowID) {
+	init(watcher: TiledWindowWatcher, id: CGWindowID, pid: pid_t) {
 		self.watcher = watcher
 		self.id = id
+		self.pid = pid
 	}
 }
 
@@ -117,13 +174,17 @@ private func windowNotification(
 	_ observer: AXObserver, _ element: AXUIElement, _ notification: CFString,
 	_ refcon: UnsafeMutableRawPointer?
 ) {
-	guard let refcon else { return }
+	guard let refcon = unsafe refcon else { return }
 	precondition(Thread.isMainThread, "observers run on the main run loop")
-	assert(CFGetTypeID(element) == AXUIElementGetTypeID(), "notifications come from elements")
+	precondition(CFGetTypeID(element) == AXUIElementGetTypeID(), "notifications come from elements")
 	let destroyed = (notification as String) == kAXUIElementDestroyedNotification
+	// P9 exception: the refcon is the token `watch` registered, which `watched` keeps alive
+	// until the notification is removed. The token is main-actor bound, so it may cross.
+	let token = unsafe Unmanaged<WatchToken>.fromOpaque(refcon).takeUnretainedValue()
 	MainActor.assumeIsolated {
-		let token = Unmanaged<WatchToken>.fromOpaque(refcon).takeUnretainedValue()
-		if destroyed {
+		if token.id == kCGNullWindowID {
+			token.watcher?.appeared(in: token.pid)
+		} else if destroyed {
 			token.watcher?.destroyed(token.id)
 		} else {
 			token.watcher?.changed(token.id)

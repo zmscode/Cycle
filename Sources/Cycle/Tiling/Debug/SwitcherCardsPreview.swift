@@ -1,3 +1,5 @@
+import CycleCore
+
 #if DEBUG
 	import SwiftUI
 

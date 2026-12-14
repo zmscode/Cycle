@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 import RiftCore
 
 /// A divider being dragged: on the real screen (a grip between tiled windows) or on the
@@ -15,12 +16,12 @@ struct DividerResize {
 
 	init?(
 		display: String, screen: NSScreen, layout: RiftLayout<CGWindowID>, splitID: UUID,
-		pointer: CGPoint
+		pointer: CGPoint, options: TilingOptions
 	) {
-		let board = TilingBoard.offscreen(on: screen, layout: layout)
+		let board = TilingBoard.offscreen(on: screen, layout: layout, options: options)
 		guard let divider = board.geometry?.divider(splitID) else { return nil }
-		assert(!display.isEmpty, "a display has an ID")
-		assert(divider.splitID == splitID, "the divider is the split dragged")
+		precondition(!display.isEmpty, "a display has an ID")
+		precondition(divider.splitID == splitID, "the divider is the split dragged")
 		self.display = display
 		self.screen = screen
 		self.board = board
@@ -32,8 +33,8 @@ struct DividerResize {
 		guard let layout = board.layout, let geometry = board.geometry else { return false }
 		let result = drag.update(pointer: pointer, geometry: geometry, metrics: board.metrics)
 		board.layout = layout.applying(result.updates)
-		assert(board.layout?.paneIDs == layout.paneIDs, "a divider drag moves no window")
-		assert(board.layout != nil, "the layout survives the drag")
+		precondition(board.layout?.paneIDs == layout.paneIDs, "a divider drag moves no window")
+		precondition(board.layout != nil, "the layout survives the drag")
 		return result.didSnap
 	}
 }

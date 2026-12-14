@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The grouped layout: one glass group per app, each with its windows side by side.

@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The board on its glass card: a small copy of the screen with the windows already tiled
@@ -57,8 +58,8 @@ struct TilingBoardCard: View {
 		let shown = (drag?.screen.displayUUID ?? currentDisplay) == chip.display
 		let hovered = drag?.hoveredDisplay == chip.display
 		let shape = RoundedRectangle(cornerRadius: 3)
-		assert(chip.number >= 1, "displays are numbered from 1")
-		assert(chip.rect.width > 0, "a display chip has a size")
+		precondition(chip.number >= 1, "displays are numbered from 1")
+		precondition(chip.rect.width > 0, "a display chip has a size")
 		return
 			shape
 			.fill(shown ? Theme.Colors.mark.opacity(0.55) : .white.opacity(0.1))
@@ -100,10 +101,10 @@ struct TilingBoardCard: View {
 				? "\(count) windows" : "\(count) windows · \(action)")
 			: action
 		let displaced = drag.displaced
-		assert(displaced >= 0, "a count of windows")
+		precondition(displaced >= 0, "a count of windows")
 		if displaced > 0 { text += " · \(displaced) left untiled" }
 		if drag.rotatesSlots { text += " · scroll to rotate" }
-		assert(!text.isEmpty || drag.windowIDs.count == 1, "several windows are counted")
+		precondition(!text.isEmpty || drag.windowIDs.count == 1, "several windows are counted")
 		return text
 	}
 
@@ -130,8 +131,8 @@ struct TilingBoardCard: View {
 			case .pane(let id, .bottom)?: "Below \(name(of: id))"
 			case .preset(let preset, _)?: preset.title
 			}
-		assert(drag != nil || action.isEmpty, "only a drag has an action")
-		assert(drag?.target == nil || !action.isEmpty, "every target is described")
+		precondition(drag != nil || action.isEmpty, "only a drag has an action")
+		precondition(drag?.target == nil || !action.isEmpty, "every target is described")
 		return action
 	}
 
@@ -149,8 +150,8 @@ struct TilingBoardCard: View {
 	}
 
 	private var screen: some View {
-		assert(board.rect.width >= 0, "the board's size is never negative")
-		assert(drag.map { !$0.windowIDs.isEmpty } ?? true, "a drag carries a window")
+		precondition(board.rect.width >= 0, "the board's size is never negative")
+		precondition(drag.map { !$0.windowIDs.isEmpty } ?? true, "a drag carries a window")
 		return ZStack(alignment: .topLeading) {
 			RoundedRectangle(cornerRadius: Theme.Tiling.tileRadius + 2)
 				.fill(.black.opacity(contrast == .increased ? 0.6 : 0.35))
@@ -202,8 +203,8 @@ struct TilingBoardCard: View {
 			let old = board.allFrames[id]
 		else { return nil }
 		let dragged = Set(drag.windowIDs)
-		assert(dragged.contains(id), "only a dragged window's place has a stand-in")
-		assert(old.width >= 0, "a frame's size is never negative")
+		precondition(dragged.contains(id), "only a dragged window's place has a stand-in")
+		precondition(old.width >= 0, "a frame's size is never negative")
 		return board.frames(of: drag.preview).first { other, frame in
 			!dragged.contains(other) && !TilingSlot.isPlaceholder(other)
 				&& abs(frame.minX - old.minX) < 2 && abs(frame.minY - old.minY) < 2
@@ -229,8 +230,8 @@ struct TilingBoardCard: View {
 
 	private func tile(_ id: CGWindowID, frame: CGRect, role: BoardTileRole) -> some View {
 		let rect = local(board.toBoard(frame))
-		assert(rect.width >= 0, "a tile's size is never negative")
-		assert(TilingSlot.isPlaceholder(id) || id != kCGNullWindowID, "a tile is a window")
+		precondition(rect.width >= 0, "a tile's size is never negative")
+		precondition(TilingSlot.isPlaceholder(id) || id != kCGNullWindowID, "a tile is a window")
 		return Group {
 			if TilingSlot.isPlaceholder(id) {
 				EmptySlot()
@@ -258,16 +259,16 @@ struct TilingBoardCard: View {
 		let numbers = drag.slotAssignment.compactMapValues { id in
 			drag.windowIDs.firstIndex(of: id).map { $0 + 1 }
 		}
-		assert(numbers.values.allSatisfy { $0 >= 1 }, "windows are numbered from 1")
-		assert(numbers.count <= drag.windowIDs.count, "one number per dragged window")
+		precondition(numbers.values.allSatisfy { $0 >= 1 }, "windows are numbered from 1")
+		precondition(numbers.count <= drag.windowIDs.count, "one number per dragged window")
 		return numbers
 	}
 
 	private func chipView(_ chip: PresetChip) -> some View {
 		let slot: Int? =
 			if case .preset(chip.preset, let slot)? = drag?.target { slot } else { nil }
-		assert(chip.rect.width > 0, "a preset chip has a size")
-		assert(placement.chips.contains { $0.id == chip.id }, "the chip is on this board")
+		precondition(chip.rect.width > 0, "a preset chip has a size")
+		precondition(placement.chips.contains { $0.id == chip.id }, "the chip is on this board")
 		return VStack(spacing: 4) {
 			PresetThumbnail(
 				preset: chip.preset, mainShare: board.mainShare,

@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// Workspaces: save the layouts of every display under a name, and put them back later
@@ -42,9 +43,9 @@ struct WorkspacesTile: View {
 	}
 
 	private var saveRow: some View {
-		assert(!defaultName.isEmpty, "a workspace always has a name to save under")
+		precondition(!defaultName.isEmpty, "a workspace always has a name to save under")
 		let shownName = trimmedName.isEmpty ? defaultName : trimmedName
-		assert(!shownName.isEmpty, "the help names the workspace")
+		precondition(!shownName.isEmpty, "the help names the workspace")
 		return HStack(spacing: 6) {
 			TextField(defaultName, text: $name)
 				.textFieldStyle(.plain)
@@ -77,7 +78,7 @@ struct WorkspacesTile: View {
 	/// Saves the current layouts; a workspace with the same name is replaced.
 	private func save() {
 		let name = trimmedName.isEmpty ? defaultName : trimmedName
-		assert(!name.isEmpty, "a workspace has a name")
+		precondition(!name.isEmpty, "a workspace has a name")
 		guard var workspace = capture(name) else { return show("Nothing is tiled yet") }
 		var workspaces = settings.tilingWorkspaces
 		if let index = workspaces.firstIndex(where: {
@@ -88,7 +89,7 @@ struct WorkspacesTile: View {
 		} else {
 			workspaces.append(workspace)
 		}
-		assert(workspaces.contains { $0.id == workspace.id }, "the workspace is kept")
+		precondition(workspaces.contains { $0.id == workspace.id }, "the workspace is kept")
 		settings.tilingWorkspaces = workspaces
 		self.name = ""
 		nameFocused = false
@@ -97,8 +98,9 @@ struct WorkspacesTile: View {
 
 	private func applyWorkspace(_ workspace: Workspace) {
 		let skipped = apply(workspace)
-		assert(skipped >= 0, "a count of displays")
-		assert(skipped <= workspace.displays.count, "only the workspace's displays are skipped")
+		precondition(skipped >= 0, "a count of displays")
+		precondition(
+			skipped <= workspace.displays.count, "only the workspace's displays are skipped")
 		let displays = skipped == 1 ? "1 display" : "\(skipped) displays"
 		let applied = "Applied \(workspace.name)"
 		show(skipped == 0 ? applied : "\(applied) · \(displays) not connected")
@@ -111,14 +113,9 @@ struct WorkspacesTile: View {
 
 	/// Shows what happened until the next action, and has VoiceOver read it.
 	private func show(_ text: String) {
-		assert(!text.isEmpty, "a note says something")
+		precondition(!text.isEmpty, "a note says something")
 		withAnimation { note = text }
-		assert(!text.contains("\n"), "a note is one line")
-		NSAccessibility.post(
-			element: NSApp as Any, notification: .announcementRequested,
-			userInfo: [
-				.announcement: text,
-				.priority: NSAccessibilityPriorityLevel.high.rawValue,
-			])
+		precondition(!text.contains("\n"), "a note is one line")
+		Announcement.post(text)
 	}
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// The window holding the board's hit layer, just over the board picture. It never takes
 /// focus, so the switcher keeps the keyboard.
@@ -19,8 +20,8 @@ final class BoardTilePanel: NSPanel {
 		// The board's level; the board's divider grips sit one above.
 		level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
 		contentView = tiles
-		assert(!hidesOnDeactivate, "the board stays while another app is active")
-		assert(level > .popUpMenu, "the hit layer sits over the switcher")
+		precondition(!hidesOnDeactivate, "the board stays while another app is active")
+		precondition(level > .popUpMenu, "the hit layer sits over the switcher")
 	}
 
 	override var canBecomeKey: Bool { false }

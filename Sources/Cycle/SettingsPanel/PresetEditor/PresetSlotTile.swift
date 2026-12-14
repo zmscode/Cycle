@@ -1,3 +1,4 @@
+import CycleCore
 import RiftCore
 import SwiftUI
 
@@ -36,7 +37,7 @@ struct PresetSlotTile: View {
 					actions
 						.frame(maxHeight: .infinity, alignment: roomy ? .bottom : .center)
 						.padding(.bottom, roomy ? 6 : 0)
-						.transition(.opacity.combined(with: .scale(scale: 0.8)))
+						.transition(OpacityTransition().combined(with: ScaleTransition(0.8)))
 				}
 			}
 			.frame(width: proxy.size.width, height: proxy.size.height)
@@ -48,8 +49,8 @@ struct PresetSlotTile: View {
 	}
 
 	private var label: some View {
-		assert(number >= 1, "slots are numbered from 1")
-		assert(number <= PresetDraft.maximumSlots, "numbers stop at the slot limit")
+		precondition(number >= 1, "slots are numbered from 1")
+		precondition(number <= PresetDraft.maximumSlots, "numbers stop at the slot limit")
 		return VStack(spacing: 1) {
 			Text(number, format: .number)
 				.font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
@@ -65,8 +66,8 @@ struct PresetSlotTile: View {
 	}
 
 	private var actions: some View {
-		assert(isHovered, "actions show on hover")
-		assert(canSplit || canRemove, "a slot can always be split or removed")
+		precondition(isHovered, "actions show on hover")
+		precondition(canSplit || canRemove, "a slot can always be split or removed")
 		return HStack(spacing: 3) {
 			if canSplit {
 				PresetSlotAction(

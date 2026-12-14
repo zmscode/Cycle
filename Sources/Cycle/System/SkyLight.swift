@@ -1,20 +1,26 @@
 import ApplicationServices
 import CoreGraphics
+import CycleCore
 import Foundation
 import os
 
 // Private window-server and accessibility SPI. DockDoor Pro 1.8.0 imports the same set
 // (see docs/FINDINGS.md). CGS* and _AX* resolve through CoreGraphics / ApplicationServices
-// at link time; the SLPS* calls live only in SkyLight, so they are looked up at run time.
+// and SLPS* through SkyLight, which Package.swift links from the SDK's private frameworks.
+//
+// P9 exception (this file): these are C functions with no header, declared here by name.
+// Their pointer parameters are what the window server's ABI takes; each call passes a
+// local Swift value for the call's duration only.
+// Each Swift name is the C symbol in lowerCamelCase; `@_silgen_name` binds the symbol.
 
 typealias CGSConnectionID = UInt32
 
 @_silgen_name("CGSMainConnectionID")
-func CGSMainConnectionID() -> CGSConnectionID
+func cgsMainConnectionID() -> CGSConnectionID
 
 /// Returns an array of CGImages, one per window ID; nil when the server refuses.
 @_silgen_name("CGSHWCaptureWindowList")
-func CGSHWCaptureWindowList(
+func cgsHWCaptureWindowList(
 	_ cid: CGSConnectionID,
 	_ windowList: UnsafeMutablePointer<CGWindowID>,
 	_ count: UInt32,
@@ -23,7 +29,7 @@ func CGSHWCaptureWindowList(
 
 /// Spaces (as CGSSpaceIDs) that hold each window in `windows`. Mask 0x7 = all spaces.
 @_silgen_name("CGSCopySpacesForWindows")
-func CGSCopySpacesForWindows(_ cid: CGSConnectionID, _ mask: Int32, _ windows: CFArray)
+func cgsCopySpacesForWindows(_ cid: CGSConnectionID, _ mask: Int32, _ windows: CFArray)
 	-> Unmanaged<CFArray>?
 
 @_silgen_name("_AXUIElementGetWindow")
@@ -31,32 +37,19 @@ func _AXUIElementGetWindow(_ element: AXUIElement, _ windowID: UnsafeMutablePoin
 	-> AXError
 
 @_silgen_name("GetProcessForPID")
-func GetProcessForPID(_ pid: pid_t, _ psn: UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
+func getProcessForPID(_ pid: pid_t, _ psn: UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
+
+@_silgen_name("_SLPSSetFrontProcessWithOptions")
+private func slpsSetFrontProcessWithOptions(
+	_ psn: UnsafeMutablePointer<ProcessSerialNumber>, _ windowID: CGWindowID, _ options: UInt32
+) -> CGError
+
+@_silgen_name("SLPSPostEventRecordTo")
+private func slpsPostEventRecordTo(
+	_ psn: UnsafeMutablePointer<ProcessSerialNumber>, _ record: UnsafeMutablePointer<UInt8>
+) -> CGError
 
 enum SkyLight {
-	private static let handle = dlopen(
-		"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
-
-	private typealias SetFrontFn =
-		@convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, CGWindowID, UInt32) -> CGError
-	private typealias PostEventFn =
-		@convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UnsafeMutablePointer<UInt8>) ->
-		CGError
-
-	private static let setFront: SetFrontFn? = {
-		guard let handle, let sym = dlsym(handle, "_SLPSSetFrontProcessWithOptions") else {
-			return nil
-		}
-		assert(MemoryLayout<SetFrontFn>.size == MemoryLayout<UnsafeRawPointer>.size, "one pointer")
-		return unsafeBitCast(sym, to: SetFrontFn.self)
-	}()
-
-	private static let postEvent: PostEventFn? = {
-		guard let handle, let sym = dlsym(handle, "SLPSPostEventRecordTo") else { return nil }
-		assert(MemoryLayout<PostEventFn>.size == MemoryLayout<UnsafeRawPointer>.size, "one pointer")
-		return unsafeBitCast(sym, to: PostEventFn.self)
-	}()
-
 	/// kCPSUserGenerated: the window server treats the switch like a click, so it follows
 	/// the window to its Space.
 	private static let userGenerated: UInt32 = 0x200
@@ -67,9 +60,11 @@ enum SkyLight {
 		precondition(pid > 0, "only a running process can come forward")
 		precondition(windowID != kCGNullWindowID, "a windowless app is activated instead")
 		var psn = ProcessSerialNumber()
-		guard GetProcessForPID(pid, &psn) == noErr, let setFront else { return false }
-		assert(psn.lowLongOfPSN != 0 || psn.highLongOfPSN != 0, "a running process has a PSN")
-		guard setFront(&psn, windowID, userGenerated) == .success else { return false }
+		guard unsafe getProcessForPID(pid, &psn) == noErr,
+			psn.lowLongOfPSN != 0 || psn.highLongOfPSN != 0
+		else { return false }
+		guard unsafe slpsSetFrontProcessWithOptions(&psn, windowID, userGenerated) == .success
+		else { return false }
 		makeKeyWindow(psn: &psn, windowID: windowID)
 		return true
 	}
@@ -79,24 +74,24 @@ enum SkyLight {
 	/// 0x04, type 1 at 0x08, two doubles of 300000.0 (an off-screen location) at 0x20,
 	/// 0x10 at 0x3a and the window id at 0x3c. DockDoor posts it once.
 	private static func makeKeyWindow(psn: inout ProcessSerialNumber, windowID: CGWindowID) {
-		guard let postEvent else { return }
-		assert(windowID != kCGNullWindowID, "the record names a window")
+		precondition(windowID != kCGNullWindowID, "the record names a window")
 		var bytes = [UInt8](repeating: 0, count: 0x100)
 		bytes[0x04] = 0xf8
 		bytes[0x08] = 0x01
 		bytes[0x3a] = 0x10
-		func put<T>(_ value: T, at offset: Int) {
+		// Little-endian, as the window server reads it on every Mac Cycle runs on.
+		func put<T: FixedWidthInteger>(_ value: T, at offset: Int) {
 			precondition(offset >= 0, "offsets count from the record's start")
 			precondition(offset + MemoryLayout<T>.size <= bytes.count, "the value fits the record")
-			withUnsafeBytes(of: value) { raw in
-				for (i, b) in raw.enumerated() { bytes[offset + i] = b }
+			for i in 0..<MemoryLayout<T>.size {
+				bytes[offset + i] = UInt8(truncatingIfNeeded: value >> (8 * i))
 			}
 		}
-		put(300000.0, at: 0x20)
-		put(300000.0, at: 0x28)
+		put(300000.0.bitPattern, at: 0x20)
+		put(300000.0.bitPattern, at: 0x28)
 		put(windowID, at: 0x3c)
-		assert(bytes.count == 0x100, "the record is 0x100 bytes")
-		let result = postEvent(&psn, &bytes)
+		precondition(bytes.count == 0x100, "the record is 0x100 bytes")
+		let result = unsafe slpsPostEventRecordTo(&psn, &bytes)
 		// The front process has already changed; a window that doesn't become key is still
 		// focused by the AX raise that follows, so this is noted, not handled.
 		if result != .success {

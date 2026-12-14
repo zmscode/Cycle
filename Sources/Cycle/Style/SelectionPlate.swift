@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The highlight behind the selected window: a soft gradient with a glass edge. Shared by

@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The glass capsule a window-state badge is drawn in.

@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// Hears about presses, right-clicks and drags in the switcher panel.
 @MainActor
@@ -31,14 +32,14 @@ final class DragTracker {
 
 	func start() {
 		guard monitor == nil else { return }
-		assert(delegate != nil, "someone hears the drags")
+		precondition(delegate != nil, "someone hears the drags")
 		monitor = NSEvent.addLocalMonitorForEvents(matching: [
 			.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown,
 		]) { [weak self] event in
 			MainActor.assumeIsolated { self?.handle(event) }
 			return event
 		}
-		assert(monitor != nil, "the monitor is running")
+		precondition(monitor != nil, "the monitor is running")
 	}
 
 	func stop() {
@@ -53,14 +54,14 @@ final class DragTracker {
 		holdWork = nil
 		pressed = nil
 		isDragging = false
-		assert(pressed == nil, "no press is held")
-		assert(holdWork == nil, "no hold is pending")
+		precondition(pressed == nil, "no press is held")
+		precondition(holdWork == nil, "no hold is pending")
 	}
 
 	private func handle(_ event: NSEvent) {
 		guard let delegate else { return }
 		let location = NSEvent.mouseLocation
-		assert(monitor != nil, "events arrive only while tracking")
+		precondition(monitor != nil, "events arrive only while tracking")
 		switch event.type {
 		case .rightMouseDown:
 			if !isDragging, delegate.isSwitcherWindow(event.window) { delegate.rightClicked(event) }
@@ -70,7 +71,7 @@ final class DragTracker {
 			guard delegate.isSwitcherWindow(event.window), let id = delegate.dragCandidate()
 			else { return }
 			pressed = (id, location)
-			assert(!isDragging, "a press starts before any drag")
+			precondition(!isDragging, "a press starts before any drag")
 			let work = DispatchWorkItem { [weak self] in
 				MainActor.assumeIsolated { self?.begin(at: location) }
 			}
@@ -99,9 +100,9 @@ final class DragTracker {
 		holdWork?.cancel()
 		holdWork = nil
 		isDragging = true
-		assert(holdWork == nil, "the hold is over once dragging")
+		precondition(holdWork == nil, "the hold is over once dragging")
 		delegate?.dragBegan(pressed.id)
 		delegate?.dragMoved(to: location)
-		assert(isDragging || self.pressed == nil, "a drag runs until reset")
+		precondition(isDragging || self.pressed == nil, "a drag runs until reset")
 	}
 }

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CycleCore
 
 /// Moves and resizes windows through Accessibility, off the main thread and in order, as
 /// tiling window managers do: size, then position, then size again (so a window that
@@ -18,8 +19,11 @@ final class WindowTiler: @unchecked Sendable {
 		animation: WindowAnimation? = nil,
 		completion: @escaping @MainActor ([CGWindowID: CGRect]) -> Void
 	) {
-		assert(Set(placements.map(\.window.id)).count == placements.count, "a window goes once")
-		assert(placements.allSatisfy { $0.frame.width > 0 }, "every target has a size")
+		precondition(
+			Set(placements.map(\.window.id)).count == placements.count, "a window goes once")
+		// A screen too small for its margins and gaps leaves a slot with no room: such a
+		// window stays where it is.
+		let placements = placements.filter { $0.frame.width > 0 && $0.frame.height > 0 }
 		queue.async {
 			let moves = placements.compactMap { Move(window: $0.window, target: $0.frame) }
 			if let animation, !moves.isEmpty { Self.animate(moves, animation) }
@@ -31,15 +35,24 @@ final class WindowTiler: @unchecked Sendable {
 		}
 	}
 
+	/// Places each window without animation, and returns where each ended up.
+	func place(_ placements: [(window: SwitcherWindow, frame: CGRect)]) async
+		-> [CGWindowID: CGRect]
+	{
+		await withCheckedContinuation { continuation in
+			place(placements, animation: nil) { continuation.resume(returning: $0) }
+		}
+	}
+
 	/// Whether a window can be tiled at all.
 	static func canTile(_ window: SwitcherWindow) -> Bool {
-		!window.isWindowless && window.axElement != nil && !window.isOnOtherSpace
+		window.canTile
 	}
 
 	private static func animate(_ moves: [Move], _ animation: WindowAnimation) {
 		precondition(animation.steps > 0, "an animation has steps")
 		let interval = animation.duration / Double(animation.steps)
-		assert(interval >= 0, "steps are never negative")
+		precondition(interval >= 0, "steps are never negative")
 		var moving = moves.filter { $0.start != nil && $0.start != $0.target }
 		for step in 1..<animation.steps {
 			let began = Date()
@@ -68,9 +81,9 @@ private final class Move {
 
 	init?(window: SwitcherWindow, target: CGRect) {
 		guard let element = window.axElement else { return nil }
-		assert(!window.isWindowless, "only real windows move")
-		assert(target.width > 0, "a window is sent to a frame with a size")
-		AXUIElementSetMessagingTimeout(element, 0.25)
+		precondition(!window.isWindowless, "only real windows move")
+		precondition(target.width > 0, "a window is sent to a frame with a size")
+		element.setTimeout(0.25)
 		// A full-screen window has its own Space; leave it there.
 		if element.attribute("AXFullScreen") ?? false { return nil }
 		self.window = window
@@ -78,15 +91,13 @@ private final class Move {
 		self.element = element
 		if window.isAppHidden { window.app?.unhide() }
 		if window.isMinimized {
-			AXUIElementSetAttributeValue(
-				element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+			element.set(kAXMinimizedAttribute, to: kCFBooleanFalse)
 		}
 		app = AXUIElementCreateApplication(window.pid)
-		AXUIElementSetMessagingTimeout(app, 0.25)
+		app.setTimeout(0.25)
 		enhanced = app.attribute("AXEnhancedUserInterface") ?? false
 		if enhanced {
-			AXUIElementSetAttributeValue(
-				app, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse)
+			app.set("AXEnhancedUserInterface", to: kCFBooleanFalse)
 		}
 		if let origin = element.pointAttribute(kAXPositionAttribute),
 			let size = element.sizeAttribute(kAXSizeAttribute)
@@ -99,14 +110,15 @@ private final class Move {
 
 	func frame(at progress: Double) -> CGRect {
 		guard let start else { return target }
-		assert((0...1).contains(progress), "progress runs from start to target")
+		precondition((0...1).contains(progress), "progress runs from start to target")
 		let p = CGFloat(progress)
 		let frame = CGRect(
 			x: start.minX + (target.minX - start.minX) * p,
 			y: start.minY + (target.minY - start.minY) * p,
 			width: start.width + (target.width - start.width) * p,
 			height: start.height + (target.height - start.height) * p)
-		assert(frame.width >= min(start.width, target.width) - 1, "the width stays between ends")
+		precondition(
+			frame.width >= min(start.width, target.width) - 1, "the width stays between ends")
 		return frame
 	}
 
@@ -119,15 +131,14 @@ private final class Move {
 	func finish() -> CGRect? {
 		defer {
 			if enhanced {
-				AXUIElementSetAttributeValue(
-					app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+				app.set("AXEnhancedUserInterface", to: kCFBooleanTrue)
 			}
 		}
-		assert(!Thread.isMainThread, "moves run on the tiler's queue")
+		precondition(!Thread.isMainThread, "moves run on the tiler's queue")
 		Self.set(element, size: target.size)
 		Self.set(element, position: target.origin)
 		Self.set(element, size: target.size)
-		assert(target.width > 0, "the target has a size")
+		precondition(target.width > 0, "the target has a size")
 		guard let origin = element.pointAttribute(kAXPositionAttribute),
 			let size = element.sizeAttribute(kAXSizeAttribute)
 		else { return target }
@@ -136,13 +147,15 @@ private final class Move {
 
 	private static func set(_ ax: AXUIElement, size: CGSize) {
 		var size = size
-		guard let value = AXValueCreate(.cgSize, &size) else { return }
-		AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, value)
+		// P9 exception: AXValueCreate copies the local it's pointed at.
+		guard let value = unsafe AXValueCreate(.cgSize, &size) else { return }
+		ax.set(kAXSizeAttribute, to: value)
 	}
 
 	private static func set(_ ax: AXUIElement, position: CGPoint) {
 		var position = position
-		guard let value = AXValueCreate(.cgPoint, &position) else { return }
-		AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, value)
+		// P9 exception: AXValueCreate copies the local it's pointed at.
+		guard let value = unsafe AXValueCreate(.cgPoint, &position) else { return }
+		ax.set(kAXPositionAttribute, to: value)
 	}
 }

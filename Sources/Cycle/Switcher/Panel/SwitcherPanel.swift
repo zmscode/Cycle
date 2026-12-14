@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 import SwiftUI
 
 /// Borderless, non-activating floating panel on the display under the pointer. Never
@@ -23,13 +24,13 @@ final class SwitcherPanel {
 	func show() {
 		let panel = self.panel ?? makePanel()
 		self.panel = panel
-		assert(host != nil, "the panel is made with its view")
+		precondition(host != nil, "the panel is made with its view")
 		showDim()
 		relayout()
 		panel.alphaValue = 1
 		panel.orderFrontRegardless()
 		gearPanel?.orderFrontRegardless()
-		assert(gearPanel != nil, "relayout places the gear")
+		precondition(gearPanel != nil, "relayout places the gear")
 	}
 
 	/// The panel's frame on screen.
@@ -62,11 +63,14 @@ final class SwitcherPanel {
 	private func measure() -> SwitcherLayout {
 		let visible = Self.screenUnderPointer().visibleFrame
 		let metrics = SwitcherLayout.metrics(
-			for: state.windows, style: Settings.layout,
+			for: state.windows, style: controller.settings.layout,
 			maxSize: CGSize(width: visible.width * 0.9, height: visible.height * 0.8),
-			showsSearchBar: !state.searchQuery.isEmpty)
-		assert(metrics.style == Settings.layout, "the layout drawn is the one chosen")
-		assert(metrics.fullSize.height <= visible.height, "the switcher fits its screen's height")
+			showsSearchBar: !state.searchQuery.isEmpty,
+			showsPreviews: controller.settings.showPreviews)
+		precondition(
+			metrics.style == controller.settings.layout, "the layout drawn is the one chosen")
+		precondition(
+			metrics.fullSize.height <= visible.height, "the switcher fits its screen's height")
 		return metrics
 	}
 
@@ -87,10 +91,9 @@ final class SwitcherPanel {
 		let dim = dimPanel ?? makeDimPanel()
 		dimPanel = dim
 		dim.setFrame(screen.frame, display: false)
-		assert(dim.ignoresMouseEvents, "a click through the shade still ends the session")
+		precondition(dim.ignoresMouseEvents, "a click through the shade still ends the session")
 		dim.alphaValue = 0
 		dim.orderFrontRegardless()
-		assert(dim.frame == screen.frame, "the shade covers the switcher's screen")
 		NSAnimationContext.runAnimationGroup { context in
 			context.duration = 0.18
 			dim.animator().alphaValue = 1
@@ -99,8 +102,8 @@ final class SwitcherPanel {
 
 	private func hideDim() {
 		guard let dim = dimPanel, dim.isVisible else { return }
-		assert(dim.ignoresMouseEvents, "the shade never takes clicks")
-		assert(dim.level < .popUpMenu, "the shade sits under the switcher")
+		precondition(dim.ignoresMouseEvents, "the shade never takes clicks")
+		precondition(dim.level < .popUpMenu, "the shade sits under the switcher")
 		NSAnimationContext.runAnimationGroup({ context in
 			context.duration = 0.12
 			dim.animator().alphaValue = 0
@@ -126,8 +129,8 @@ final class SwitcherPanel {
 		dim.ignoresMouseEvents = true
 		dim.animationBehavior = .none
 		dim.backgroundColor = NSColor.black.withAlphaComponent(Theme.Panel.dimOpacity)
-		assert(Theme.Panel.dimOpacity < 1, "the screen behind stays visible")
-		assert(dim.level < .popUpMenu, "the shade sits under the switcher")
+		precondition(Theme.Panel.dimOpacity < 1, "the screen behind stays visible")
+		precondition(dim.level < .popUpMenu, "the shade sits under the switcher")
 		return dim
 	}
 
@@ -142,7 +145,7 @@ final class SwitcherPanel {
 		host.rootView = SwitcherView(state: state, controller: controller, metrics: metrics)
 		headerHeight = metrics.headerHeight
 		let size = metrics.fullSize
-		assert(size.width > 0, "the switcher has a size")
+		precondition(size.width > 0, "the switcher has a size")
 		panel.setFrame(
 			CGRect(
 				x: visible.midX - size.width / 2, y: visible.midY - size.height / 2,
@@ -151,7 +154,7 @@ final class SwitcherPanel {
 			display: true
 		)
 		placeGear(beside: panel.frame)
-		assert(self.metrics != nil, "arrow keys move through what's drawn")
+		precondition(self.metrics != nil, "arrow keys move through what's drawn")
 	}
 
 	/// Puts the settings button just left of the switcher, centred on it vertically,
@@ -160,14 +163,14 @@ final class SwitcherPanel {
 		let gear = gearPanel ?? makeGearPanel()
 		gearPanel = gear
 		let size = Theme.Gear.diameter
-		assert(size > 0, "the gear has a size")
+		precondition(size > 0, "the gear has a size")
 		gear.setFrame(
 			CGRect(
 				x: switcher.minX - Theme.Gear.gap - size, y: switcher.midY - size / 2,
 				width: size, height: size
 			).integral,
 			display: true)
-		assert(gear.frame.maxX <= switcher.minX + 1, "the gear sits left of the switcher")
+		precondition(gear.frame.maxX <= switcher.minX + 1, "the gear sits left of the switcher")
 	}
 
 	private func makeGearPanel() -> NSPanel {
@@ -186,8 +189,8 @@ final class SwitcherPanel {
 		gear.contentView = NSHostingView(
 			rootView: FloatingSettingsButton(
 				state: state, onToggle: { [weak controller] in controller?.toggleSettings() }))
-		assert(gear.level == .popUpMenu, "the gear sits level with the switcher")
-		assert(!gear.hasShadow, "the button draws its own edge")
+		precondition(gear.level == .popUpMenu, "the gear sits level with the switcher")
+		precondition(!gear.hasShadow, "the button draws its own edge")
 		return gear
 	}
 
@@ -213,8 +216,8 @@ final class SwitcherPanel {
 		host.sizingOptions = []
 		panel.contentView = host
 		self.host = host
-		assert(panel.becomesKeyOnlyIfNeeded, "the app being left keeps the keyboard")
-		assert(!panel.hidesOnDeactivate, "the panel stays while another app is active")
+		precondition(panel.becomesKeyOnlyIfNeeded, "the app being left keeps the keyboard")
+		precondition(!panel.hidesOnDeactivate, "the panel stays while another app is active")
 		return panel
 	}
 

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CycleCore
 import SwiftUI
 import os
 
@@ -14,7 +15,12 @@ protocol PermissionsObserver: AnyObject {
 @Observable
 @MainActor
 final class Permissions {
-	static let shared = Permissions()
+	/// Previews are what Screen Recording is for; with them off it isn't asked for.
+	@ObservationIgnored private let settings: Settings
+
+	init(settings: Settings) {
+		self.settings = settings
+	}
 
 	private(set) var accessibility = AXIsProcessTrusted()
 	private(set) var screenRecording = CGPreflightScreenCaptureAccess()
@@ -23,7 +29,7 @@ final class Permissions {
 	private(set) var needsRelaunch = false
 
 	/// Screen Recording is only for previews; with them off it isn't asked for.
-	var needsScreenRecording: Bool { Settings.showPreviews }
+	var needsScreenRecording: Bool { settings.showPreviews }
 
 	var allGranted: Bool { accessibility && (screenRecording || !needsScreenRecording) }
 
@@ -54,8 +60,9 @@ final class Permissions {
 		timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
 			MainActor.assumeIsolated { self?.refresh() }
 		}
-		assert(timer?.isValid ?? false, "the poll is scheduled")
-		assert(!allGranted || needsRelaunch || timer != nil, "the first poll is still to come")
+		precondition(timer?.isValid ?? false, "the poll is scheduled")
+		precondition(
+			!allGranted || needsRelaunch || timer != nil, "the first poll is still to come")
 	}
 
 	func refresh() {
@@ -63,23 +70,25 @@ final class Permissions {
 		accessibility = AXIsProcessTrusted()
 		screenRecording = CGPreflightScreenCaptureAccess()
 		needsRelaunch = screenRecording && !launchedWithScreenRecording
-		assert(screenRecording || !needsRelaunch, "a relaunch is only for a new grant")
+		precondition(screenRecording || !needsRelaunch, "a relaunch is only for a new grant")
 		if before != (accessibility, screenRecording) { observer?.permissionsChanged() }
 		if allGranted && !needsRelaunch {
 			timer?.invalidate()
 			timer = nil
 		}
-		assert(timer == nil || !allGranted || needsRelaunch, "polling stops once nothing waits")
+		precondition(
+			timer == nil || !allGranted || needsRelaunch, "polling stops once nothing waits")
 	}
 
 	func requestAccessibility() {
-		let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+		// The value of kAXTrustedCheckOptionPrompt, a C global Swift 6 can't read safely.
+		let prompt = "AXTrustedCheckOptionPrompt"
 		precondition(!prompt.isEmpty, "the prompt option names a key")
 		if !AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary) {
 			openSettings(Step.accessibility.pane)
 		}
 		startPolling()
-		assert(timer != nil, "polling runs until the grant arrives")
+		precondition(timer != nil, "polling runs until the grant arrives")
 	}
 
 	func requestScreenRecording() {
@@ -88,17 +97,16 @@ final class Permissions {
 		if !CGRequestScreenCaptureAccess() {
 			openSettings(Step.screenRecording.pane)
 		}
-		assert(needsScreenRecording || screenRecording, "previews are what need the grant")
+		precondition(needsScreenRecording || screenRecording, "previews are what need the grant")
 		startPolling()
-		assert(timer != nil, "polling runs until the grant arrives")
+		precondition(timer != nil, "polling runs until the grant arrives")
 	}
 
 	func openSettings(_ pane: String) {
 		precondition(Step(rawValue: pane) != nil, "only the setup steps' panes are opened")
 		let address = "x-apple.systempreferences:com.apple.preference.security?\(pane)"
 		guard let url = URL(string: address) else {
-			assertionFailure("a pane name makes a valid address: \(pane)")
-			return
+			preconditionFailure("a pane name makes a valid address: \(pane)")
 		}
 		NSWorkspace.shared.open(url)
 	}
@@ -110,7 +118,7 @@ final class Permissions {
 		let task = Process()
 		task.executableURL = URL(fileURLWithPath: "/bin/sh")
 		task.arguments = ["-c", "sleep 0.5; /usr/bin/open -n \"$0\"", path]
-		assert(task.arguments?.last == path, "the shell reads the path as $0")
+		precondition(task.arguments?.last == path, "the shell reads the path as $0")
 		do {
 			try task.run()
 		} catch {

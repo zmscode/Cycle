@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A preset's slots as small rounded blocks, as on the tiling board's chips and the

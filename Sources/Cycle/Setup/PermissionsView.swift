@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The setup window: a header, the two permission steps in one grouped card, and a footer
@@ -19,13 +20,14 @@ struct PermissionsView: View {
 					onDrag: owner.iconDrag,
 					onOpen: openAccessibility)
 				if permissions.needsScreenRecording {
-				Divider().padding(.leading, 56)
-				PermissionRow(
-					number: 2, symbol: "rectangle.dashed.badge.record", title: "Screen Recording",
-					detail: "Draw live window previews and read window titles.",
-					state: state(for: .screenRecording, granted: permissions.screenRecording),
-					onDrag: owner.iconDrag,
-					onOpen: openScreenRecording)
+					Divider().padding(.leading, 56)
+					PermissionRow(
+						number: 2, symbol: "rectangle.dashed.badge.record",
+						title: "Screen Recording",
+						detail: "Draw live window previews and read window titles.",
+						state: state(for: .screenRecording, granted: permissions.screenRecording),
+						onDrag: owner.iconDrag,
+						onOpen: openScreenRecording)
 				}
 			}
 			.background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16))

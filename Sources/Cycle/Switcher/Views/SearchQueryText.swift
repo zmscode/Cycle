@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The typed query with a caret after it, or a placeholder before anything is typed.

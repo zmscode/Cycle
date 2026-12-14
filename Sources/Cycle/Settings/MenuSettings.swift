@@ -1,3 +1,4 @@
+import CycleCore
 import Observation
 
 /// The settings the settings panel edits, observable so tiles update as they change.
@@ -16,85 +17,115 @@ final class MenuSettings {
 	@ObservationIgnored weak var observer: (any MenuSettingsObserver)?
 	/// Changes reported so far; reloading from the file reports each value that differs.
 	@ObservationIgnored private(set) var changeCount = 0
+	/// Where each change is written.
+	@ObservationIgnored let settings: Settings
+
+	init(settings: Settings) {
+		self.settings = settings
+		self.layout = settings.layout
+		self.modifier = settings.modifier
+		self.keepOpenUntilReturn = settings.activationMode == .onConfirmation
+		self.currentSpaceOnly = settings.currentSpaceOnly
+		self.includeHiddenWindows = settings.includeHiddenWindows
+		self.showWindowlessApps = settings.showWindowlessApps
+		self.tilingGap = settings.tilingGap
+		self.tilingMargin = settings.tilingMargin
+		self.tilingMainShare = settings.tilingMainShare
+		self.tilingPresets = settings.tilingPresets
+		self.tilingCustomPresets = settings.tilingCustomPresets
+		self.tilingFillsGaps = settings.tilingFillsGaps
+		self.tilingRestoresLayouts = settings.tilingRestoresLayouts
+		self.tilingShowsDividers = settings.tilingShowsDividers
+		self.tilingAnimates = settings.tilingAnimates
+		self.tilingAnimationDuration = settings.tilingAnimationDuration
+		self.showPreviews = settings.showPreviews
+		self.showMenuBarIcon = settings.showMenuBarIcon
+		self.haptics = settings.haptics
+		self.tilingRightClickUndo = settings.tilingRightClickUndo
+		self.tilingRightClickMenu = settings.tilingRightClickMenu
+		self.tilingShowsNotes = settings.tilingShowsNotes
+		self.tilingWorkspaces = settings.tilingWorkspaces
+		precondition(tilingGap == settings.tilingGap, "the panel starts at the file's values")
+	}
 
 	private func changed() {
 		changeCount += 1
 		observer?.settingsChanged()
 	}
 
-	var layout = Settings.layout {
+	var layout: SwitcherStyle {
 		didSet {
-			Settings.layout = layout
+			settings.layout = layout
 			changed()
 		}
 	}
 
-	var modifier = Settings.modifier {
+	var modifier: InitializerModifier {
 		didSet {
-			Settings.modifier = modifier
+			settings.modifier = modifier
 			changed()
 		}
 	}
 
-	var keepOpenUntilReturn = Settings.activationMode == .onConfirmation {
+	var keepOpenUntilReturn: Bool {
 		didSet {
-			Settings.activationMode = keepOpenUntilReturn ? .onConfirmation : .onKeyRelease
+			settings.activationMode = keepOpenUntilReturn ? .onConfirmation : .onKeyRelease
 			changed()
 		}
 	}
 
-	var currentSpaceOnly = Settings.currentSpaceOnly {
+	var currentSpaceOnly: Bool {
 		didSet {
-			Settings.currentSpaceOnly = currentSpaceOnly
+			settings.currentSpaceOnly = currentSpaceOnly
 			changed()
 		}
 	}
 
-	var includeHiddenWindows = Settings.includeHiddenWindows {
+	var includeHiddenWindows: Bool {
 		didSet {
-			Settings.includeHiddenWindows = includeHiddenWindows
+			settings.includeHiddenWindows = includeHiddenWindows
 			changed()
 		}
 	}
 
-	var showWindowlessApps = Settings.showWindowlessApps {
+	var showWindowlessApps: Bool {
 		didSet {
-			Settings.showWindowlessApps = showWindowlessApps
+			settings.showWindowlessApps = showWindowlessApps
 			changed()
 		}
 	}
 
-	var tilingGap = Settings.tilingGap {
+	var tilingGap: Double {
 		didSet {
-			Settings.tilingGap = tilingGap
+			settings.tilingGap = tilingGap
 			changed()
 		}
 	}
 
-	var tilingMargin = Settings.tilingMargin {
+	var tilingMargin: Double {
 		didSet {
-			Settings.tilingMargin = tilingMargin
+			settings.tilingMargin = tilingMargin
 			changed()
 		}
 	}
 
-	var tilingMainShare = Settings.tilingMainShare {
+	var tilingMainShare: Double {
 		didSet {
-			Settings.tilingMainShare = tilingMainShare
+			settings.tilingMainShare = tilingMainShare
 			changed()
 		}
 	}
 
-	var tilingPresets = Settings.tilingPresets {
+	var tilingPresets: [TilingPreset] {
 		didSet {
-			Settings.tilingPresets = tilingPresets
+			settings.tilingPresets = tilingPresets
 			changed()
 		}
 	}
 
-	var tilingCustomPresets = Settings.tilingCustomPresets {
+	var tilingCustomPresets: [CustomPreset] {
 		didSet {
-			Settings.tilingCustomPresets = tilingCustomPresets
+			settings.tilingCustomPresets = tilingCustomPresets
 			changed()
 		}
 	}
@@ -103,86 +134,86 @@ final class MenuSettings {
 	/// switcher lets keys through.
 	@ObservationIgnored var isEditingText = false
 
-	var tilingFillsGaps = Settings.tilingFillsGaps {
+	var tilingFillsGaps: Bool {
 		didSet {
-			Settings.tilingFillsGaps = tilingFillsGaps
+			settings.tilingFillsGaps = tilingFillsGaps
 			changed()
 		}
 	}
 
-	var tilingRestoresLayouts = Settings.tilingRestoresLayouts {
+	var tilingRestoresLayouts: Bool {
 		didSet {
-			Settings.tilingRestoresLayouts = tilingRestoresLayouts
+			settings.tilingRestoresLayouts = tilingRestoresLayouts
 			changed()
 		}
 	}
 
-	var tilingShowsDividers = Settings.tilingShowsDividers {
+	var tilingShowsDividers: Bool {
 		didSet {
-			Settings.tilingShowsDividers = tilingShowsDividers
+			settings.tilingShowsDividers = tilingShowsDividers
 			changed()
 		}
 	}
 
-	var tilingAnimates = Settings.tilingAnimates {
+	var tilingAnimates: Bool {
 		didSet {
-			Settings.tilingAnimates = tilingAnimates
+			settings.tilingAnimates = tilingAnimates
 			changed()
 		}
 	}
 
-	var tilingAnimationDuration = Settings.tilingAnimationDuration {
+	var tilingAnimationDuration: Double {
 		didSet {
-			Settings.tilingAnimationDuration = tilingAnimationDuration
+			settings.tilingAnimationDuration = tilingAnimationDuration
 			changed()
 		}
 	}
 
-	var showPreviews = Settings.showPreviews {
+	var showPreviews: Bool {
 		didSet {
-			Settings.showPreviews = showPreviews
+			settings.showPreviews = showPreviews
 			changed()
 		}
 	}
 
-	var showMenuBarIcon = Settings.showMenuBarIcon {
+	var showMenuBarIcon: Bool {
 		didSet {
-			Settings.showMenuBarIcon = showMenuBarIcon
+			settings.showMenuBarIcon = showMenuBarIcon
 			changed()
 		}
 	}
 
-	var haptics = Settings.haptics {
+	var haptics: Bool {
 		didSet {
-			Settings.haptics = haptics
+			settings.haptics = haptics
 			changed()
 		}
 	}
 
-	var tilingRightClickUndo = Settings.tilingRightClickUndo {
+	var tilingRightClickUndo: Bool {
 		didSet {
-			Settings.tilingRightClickUndo = tilingRightClickUndo
+			settings.tilingRightClickUndo = tilingRightClickUndo
 			changed()
 		}
 	}
 
-	var tilingRightClickMenu = Settings.tilingRightClickMenu {
+	var tilingRightClickMenu: Bool {
 		didSet {
-			Settings.tilingRightClickMenu = tilingRightClickMenu
+			settings.tilingRightClickMenu = tilingRightClickMenu
 			changed()
 		}
 	}
 
-	var tilingShowsNotes = Settings.tilingShowsNotes {
+	var tilingShowsNotes: Bool {
 		didSet {
-			Settings.tilingShowsNotes = tilingShowsNotes
+			settings.tilingShowsNotes = tilingShowsNotes
 			changed()
 		}
 	}
 
-	var tilingWorkspaces = Settings.tilingWorkspaces {
+	var tilingWorkspaces: [Workspace] {
 		didSet {
-			Settings.tilingWorkspaces = tilingWorkspaces
+			settings.tilingWorkspaces = tilingWorkspaces
 			changed()
 		}
 	}
@@ -193,30 +224,30 @@ final class MenuSettings {
 		func sync<T: Equatable>(_ path: ReferenceWritableKeyPath<MenuSettings, T>, _ value: T) {
 			if self[keyPath: path] != value { self[keyPath: path] = value }
 		}
-		sync(\.layout, Settings.layout)
-		sync(\.modifier, Settings.modifier)
-		sync(\.keepOpenUntilReturn, Settings.activationMode == .onConfirmation)
-		sync(\.currentSpaceOnly, Settings.currentSpaceOnly)
-		sync(\.includeHiddenWindows, Settings.includeHiddenWindows)
-		sync(\.showWindowlessApps, Settings.showWindowlessApps)
-		sync(\.tilingGap, Settings.tilingGap)
-		sync(\.tilingMargin, Settings.tilingMargin)
-		sync(\.tilingMainShare, Settings.tilingMainShare)
-		sync(\.tilingCustomPresets, Settings.tilingCustomPresets)
-		sync(\.tilingPresets, Settings.tilingPresets)
-		sync(\.tilingFillsGaps, Settings.tilingFillsGaps)
-		sync(\.tilingRestoresLayouts, Settings.tilingRestoresLayouts)
-		sync(\.tilingShowsDividers, Settings.tilingShowsDividers)
-		sync(\.tilingAnimates, Settings.tilingAnimates)
-		sync(\.tilingAnimationDuration, Settings.tilingAnimationDuration)
-		sync(\.tilingWorkspaces, Settings.tilingWorkspaces)
-		sync(\.haptics, Settings.haptics)
-		sync(\.showPreviews, Settings.showPreviews)
-		sync(\.showMenuBarIcon, Settings.showMenuBarIcon)
-		sync(\.tilingRightClickUndo, Settings.tilingRightClickUndo)
-		sync(\.tilingRightClickMenu, Settings.tilingRightClickMenu)
-		sync(\.tilingShowsNotes, Settings.tilingShowsNotes)
-		assert(changeCount >= before, "changes only add up")
-		assert(tilingGap == Settings.tilingGap, "the panel shows the file's values")
+		sync(\.layout, settings.layout)
+		sync(\.modifier, settings.modifier)
+		sync(\.keepOpenUntilReturn, settings.activationMode == .onConfirmation)
+		sync(\.currentSpaceOnly, settings.currentSpaceOnly)
+		sync(\.includeHiddenWindows, settings.includeHiddenWindows)
+		sync(\.showWindowlessApps, settings.showWindowlessApps)
+		sync(\.tilingGap, settings.tilingGap)
+		sync(\.tilingMargin, settings.tilingMargin)
+		sync(\.tilingMainShare, settings.tilingMainShare)
+		sync(\.tilingCustomPresets, settings.tilingCustomPresets)
+		sync(\.tilingPresets, settings.tilingPresets)
+		sync(\.tilingFillsGaps, settings.tilingFillsGaps)
+		sync(\.tilingRestoresLayouts, settings.tilingRestoresLayouts)
+		sync(\.tilingShowsDividers, settings.tilingShowsDividers)
+		sync(\.tilingAnimates, settings.tilingAnimates)
+		sync(\.tilingAnimationDuration, settings.tilingAnimationDuration)
+		sync(\.tilingWorkspaces, settings.tilingWorkspaces)
+		sync(\.haptics, settings.haptics)
+		sync(\.showPreviews, settings.showPreviews)
+		sync(\.showMenuBarIcon, settings.showMenuBarIcon)
+		sync(\.tilingRightClickUndo, settings.tilingRightClickUndo)
+		sync(\.tilingRightClickMenu, settings.tilingRightClickMenu)
+		sync(\.tilingShowsNotes, settings.tilingShowsNotes)
+		precondition(changeCount >= before, "changes only add up")
+		precondition(tilingGap == settings.tilingGap, "the panel shows the file's values")
 	}
 }

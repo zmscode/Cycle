@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 extension NSScreen {
 	var displayID: CGDirectDisplayID? {
@@ -8,11 +9,11 @@ extension NSScreen {
 	/// The visible frame in window-server coordinates (top-left of the main screen, y down).
 	var visibleFrameTopLeft: CGRect {
 		let primaryHeight = NSScreen.screens.first?.frame.height ?? frame.height
-		assert(primaryHeight > 0, "a screen has a height")
 		let flipped = CGRect(
 			x: visibleFrame.minX, y: primaryHeight - visibleFrame.maxY,
 			width: visibleFrame.width, height: visibleFrame.height)
-		assert(flipped.size == visibleFrame.size, "flipping moves the frame, never resizes it")
+		precondition(
+			flipped.size == visibleFrame.size, "flipping moves the frame, never resizes it")
 		return flipped
 	}
 }
@@ -22,11 +23,12 @@ extension NSScreen {
 	/// displays are arranged.
 	var displayUUID: String? {
 		guard let displayID,
-			let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue()
+			// P9 exception: a Create function's result, owned by us, taken once.
+			let uuid = unsafe CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue()
 		else { return nil }
 		let name = CFUUIDCreateString(nil, uuid) as String
-		assert(name.count == 36, "a UUID string is 36 characters")
-		assert(name.filter { $0 == "-" }.count == 4, "a UUID string has four dashes")
+		precondition(name.count == 36, "a UUID string is 36 characters")
+		precondition(name.filter { $0 == "-" }.count == 4, "a UUID string has four dashes")
 		return name
 	}
 

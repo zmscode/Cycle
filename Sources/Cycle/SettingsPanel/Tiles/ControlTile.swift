@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The rounded tile every panel section sits in: a faint fill with a glass edge, a

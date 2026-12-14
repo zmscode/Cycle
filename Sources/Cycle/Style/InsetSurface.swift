@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A section inside a glass sheet: a faint top-lit fill with a softer rim. App groups in

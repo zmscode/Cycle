@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A glass edge: bright along the top where light catches it, fading toward the bottom.

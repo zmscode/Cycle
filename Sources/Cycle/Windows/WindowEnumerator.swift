@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CycleCore
 
 /// Builds the switcher's window list. DockDoor keeps a live repository (`WindowKit` /
 /// `WindowTracker`) fed by AX observers; this takes a snapshot when a session starts:
@@ -20,8 +21,9 @@ enum WindowEnumerator {
 	static func snapshot(order: MRUTracker, includeWindowless: Bool) -> [SwitcherWindow] {
 		let snapshot = collect(includeWindowless: includeWindowless)
 		let sorted = order.sort(snapshot.windows, zOrder: snapshot.zOrder)
-		assert(sorted.count == snapshot.windows.count, "sorting keeps every window")
-		assert(sorted.first?.id == nil || !snapshot.windows.isEmpty, "sorting invents nothing")
+		precondition(sorted.count == snapshot.windows.count, "sorting keeps every window")
+		precondition(
+			sorted.first?.id == nil || !snapshot.windows.isEmpty, "sorting invents nothing")
 		return sorted
 	}
 
@@ -50,11 +52,14 @@ enum WindowEnumerator {
 			skipping: Set(windows.map(\.id)).union(visible))
 		if includeWindowless {
 			let withWindows = Set(windows.map(\.pid))
-			windows += apps.filter { !withWindows.contains($0.processIdentifier) }
-				.map(windowless)
+			// An app that has already quit reports pid -1.
+			windows += apps.filter {
+				$0.processIdentifier > 0 && !withWindows.contains($0.processIdentifier)
+			}
+			.map(windowless)
 		}
-		assert(Set(windows.map(\.id)).count == windows.count, "each window is listed once")
-		assert(windows.allSatisfy { $0.pid != ownPID }, "Cycle never lists itself")
+		precondition(Set(windows.map(\.id)).count == windows.count, "each window is listed once")
+		precondition(windows.allSatisfy { $0.pid != ownPID }, "Cycle never lists itself")
 		return Snapshot(windows: windows, zOrder: server.zOrder)
 	}
 
@@ -77,8 +82,8 @@ enum WindowEnumerator {
 			zOrder[wid] = index
 			entries[wid] = entry
 		}
-		assert(zOrder.count == entries.count, "every entry has a place in the order")
-		assert(Set(zOrder.values).count == zOrder.count, "no two windows share a place")
+		precondition(zOrder.count == entries.count, "every entry has a place in the order")
+		precondition(Set(zOrder.values).count == zOrder.count, "no two windows share a place")
 		return (zOrder, entries)
 	}
 
@@ -114,8 +119,8 @@ enum WindowEnumerator {
 					))
 			}
 		}
-		assert(seen.count == windows.count, "each window is listed once")
-		assert(windows.allSatisfy { $0.axElement != nil }, "AX windows keep their element")
+		precondition(seen.count == windows.count, "each window is listed once")
+		precondition(windows.allSatisfy { $0.axElement != nil }, "AX windows keep their element")
 		return windows
 	}
 
@@ -147,17 +152,17 @@ enum WindowEnumerator {
 					isAppHidden: app.isHidden, isOnOtherSpace: true, isWindowless: false
 				))
 		}
-		assert(windows.count <= candidates.count, "only candidates are kept")
-		assert(windows.allSatisfy { !listed.contains($0.id) }, "no window is listed twice")
+		precondition(windows.count <= candidates.count, "only candidates are kept")
+		precondition(windows.allSatisfy { !listed.contains($0.id) }, "no window is listed twice")
 		return windows
 	}
 
 	/// A card for an app with no windows, under an ID no real window uses.
 	private static func windowless(_ app: NSRunningApplication) -> SwitcherWindow {
 		let pid = app.processIdentifier
-		assert(pid > 0, "a running app has a process")
+		precondition(pid > 0, "a running app has a process")
 		let id = CGWindowID(UInt32.max - UInt32(truncatingIfNeeded: pid))
-		assert(id != kCGNullWindowID, "the ID counts down from the top, away from 0")
+		precondition(id != kCGNullWindowID, "the ID counts down from the top, away from 0")
 		return SwitcherWindow(
 			id: id, pid: pid, appName: app.localizedName ?? "",
 			bundleID: app.bundleIdentifier,
@@ -172,18 +177,19 @@ enum WindowEnumerator {
 
 	private static func windowsInSomeSpace(_ ids: [CGWindowID]) -> Set<CGWindowID> {
 		var result = Set<CGWindowID>()
-		let cid = CGSMainConnectionID()
-		assert(cid != 0, "Cycle has a window-server connection")
+		let cid = cgsMainConnectionID()
+		precondition(cid != 0, "Cycle has a window-server connection")
 		for wid in ids {
 			let list = [NSNumber(value: wid)] as CFArray
 			guard
-				let spaces = CGSCopySpacesForWindows(cid, 0x7, list)?.takeRetainedValue()
+				// P9 exception: a Copy SPI's result, owned by us, taken once.
+				let spaces = unsafe cgsCopySpacesForWindows(cid, 0x7, list)?.takeRetainedValue()
 					as? [NSNumber],
 				!spaces.isEmpty
 			else { continue }
 			result.insert(wid)
 		}
-		assert(result.count <= ids.count, "only the IDs asked about are kept")
+		precondition(result.count <= ids.count, "only the IDs asked about are kept")
 		return result
 	}
 }

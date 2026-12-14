@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// One permission step. The current step opens into a drag well holding Cycle's icon;

@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// The tiling context menu, on a card's or a board tile's right-click. It offers what
 /// dragging does, so none of it needs a drag: mark for tiling, tile with a preset, move
@@ -10,11 +11,11 @@ extension SwitcherController {
 		guard isActive, state.drag == nil, let menu = menu(for: id, onBoard: onBoard) else {
 			return
 		}
-		assert(!isShowingMenu, "one menu at a time")
+		precondition(!isShowingMenu, "one menu at a time")
 		isShowingMenu = true
 		NSMenu.popUpContextMenu(menu, with: event, for: view)
 		isShowingMenu = false
-		assert(!isShowingMenu, "the session can end once the menu closes")
+		precondition(!isShowingMenu, "the session can end once the menu closes")
 		releaseIfModifierUp()
 	}
 
@@ -22,7 +23,7 @@ extension SwitcherController {
 		guard let window = state.recentOrder.first(where: { $0.id == id }) else { return nil }
 		let menu = NSMenu()
 		menu.autoenablesItems = false
-		assert(window.id == id, "the menu is for the window clicked")
+		precondition(window.id == id, "the menu is for the window clicked")
 		let tileable = WindowTiler.canTile(window)
 		let tiled = tiling.store.display(of: id) != nil
 
@@ -74,7 +75,8 @@ extension SwitcherController {
 					self?.perform(.quit, on: id)
 				})
 		}
-		assert(menu.items.first?.isSeparatorItem != true, "the menu never opens on a separator")
+		precondition(
+			menu.items.first?.isSeparatorItem != true, "the menu never opens on a separator")
 		return menu.items.isEmpty ? nil : menu
 	}
 
@@ -84,14 +86,14 @@ extension SwitcherController {
 		let item = NSMenuItem(title: "Tile With", action: nil, keyEquivalent: "")
 		item.image = NSImage(systemSymbolName: "rectangle.split.3x1", accessibilityDescription: nil)
 		let submenu = NSMenu()
-		for preset in Settings.tilingPresets {
+		for preset in settings.tilingPresets {
 			submenu.addItem(
 				ClosureMenuItem(preset.title) { [weak self] in self?.tile(id, with: preset) })
 		}
 		item.submenu = submenu
 		item.isEnabled = !submenu.items.isEmpty
-		assert(submenu.items.count == Settings.tilingPresets.count, "one item per preset")
-		assert(item.submenu === submenu, "the presets open from the item")
+		precondition(submenu.items.count == settings.tilingPresets.count, "one item per preset")
+		precondition(item.submenu === submenu, "the presets open from the item")
 		return item
 	}
 
@@ -104,7 +106,8 @@ extension SwitcherController {
 			}?.displayUUID
 		let others = NSScreen.screens.filter { $0.displayUUID != nil && $0.displayUUID != current }
 		guard NSScreen.screens.count > 1, !others.isEmpty else { return nil }
-		assert(others.count < NSScreen.screens.count || current == nil, "not to its own display")
+		precondition(
+			others.count < NSScreen.screens.count || current == nil, "not to its own display")
 		let item = NSMenuItem(title: "Move to Display", action: nil, keyEquivalent: "")
 		item.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: nil)
 		let submenu = NSMenu()
@@ -115,7 +118,7 @@ extension SwitcherController {
 				})
 		}
 		item.submenu = submenu
-		assert(submenu.items.count == others.count, "one item per other display")
+		precondition(submenu.items.count == others.count, "one item per other display")
 		return item
 	}
 
@@ -130,14 +133,15 @@ extension SwitcherController {
 	/// else in a full-height slot on the right.
 	func move(_ id: CGWindowID, to screen: NSScreen) {
 		let board = TilingBoard.offscreen(
-			on: screen, layout: tiling.layout(for: screen, windows: state.recentOrder))
+			on: screen, layout: tiling.layout(for: screen, windows: state.recentOrder),
+			options: settings.tilingOptions)
 		let others = (board.layout?.paneIDs ?? []).filter {
 			$0 != id && !TilingSlot.isPlaceholder($0)
 		}
 		guard let layout = board.dropping([id], on: others.isEmpty ? .fill : .edge(.right))
 		else { return }
-		assert(layout.contains(id), "the window is in its new layout")
-		assert(screen.displayUUID != nil, "the display can be laid out")
+		precondition(layout.contains(id), "the window is in its new layout")
+		precondition(screen.displayUUID != nil, "the display can be laid out")
 		tiling.apply(
 			layout, on: board, screen: screen, windows: state.recentOrder,
 			label: "Move to \(screen.localizedName)")

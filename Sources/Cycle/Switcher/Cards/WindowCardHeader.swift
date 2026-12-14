@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// A grid card's top row: the window controls, then the app icon with the window title

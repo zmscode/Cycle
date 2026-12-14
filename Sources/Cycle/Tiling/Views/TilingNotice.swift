@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The note at the foot of the switcher after a tiling change: what happened (the preset

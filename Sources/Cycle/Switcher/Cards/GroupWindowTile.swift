@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// One window inside an app group: its thumbnail and title, with the sliding highlight

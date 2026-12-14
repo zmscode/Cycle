@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 import RiftCore
 
 /// Hears what's done to a grip.
@@ -34,13 +35,13 @@ final class DividerHandleView: NSView {
 	override func updateTrackingAreas() {
 		super.updateTrackingAreas()
 		trackingAreas.forEach(removeTrackingArea)
-		assert(trackingAreas.isEmpty, "old tracking areas are gone")
+		precondition(trackingAreas.isEmpty, "old tracking areas are gone")
 		addTrackingArea(
 			NSTrackingArea(
 				rect: bounds,
 				options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
 				owner: self))
-		assert(trackingAreas.count == 1, "one area tracks the whole grip")
+		precondition(trackingAreas.count == 1, "one area tracks the whole grip")
 	}
 
 	override func mouseEntered(with event: NSEvent) {
@@ -58,12 +59,12 @@ final class DividerHandleView: NSView {
 	}
 
 	override func mouseDown(with event: NSEvent) {
-		assert(event.type == .leftMouseDown, "only the left button drags a grip")
+		precondition(event.type == .leftMouseDown, "only the left button drags a grip")
 		if event.clickCount == 2 {
 			owner?.gripReset(self)
 			return
 		}
-		assert(!isDragging, "a drag ends before the next begins")
+		precondition(!isDragging, "a drag ends before the next begins")
 		isDragging = true
 		cursor.set()
 		owner?.gripBegan(self, at: Self.pointer)
@@ -78,9 +79,9 @@ final class DividerHandleView: NSView {
 	override func mouseUp(with event: NSEvent) {
 		guard isDragging else { return }
 		isDragging = false
-		assert(event.type == .leftMouseUp, "only the left button ends a drag")
+		precondition(event.type == .leftMouseUp, "only the left button ends a drag")
 		owner?.gripEnded()
-		assert(!isDragging, "the grip is let go")
+		precondition(!isDragging, "the grip is let go")
 		if !isHovered { NSCursor.arrow.set() }
 	}
 
@@ -105,8 +106,8 @@ final class DividerHandleView: NSView {
 		let horizontal = axis == .horizontal
 		let length = horizontal ? bounds.height : bounds.width
 		let across = horizontal ? bounds.width : bounds.height
-		assert(length >= 0, "a grip's length is never negative")
-		assert(across >= 0, "a grip's thickness is never negative")
+		precondition(length >= 0, "a grip's length is never negative")
+		precondition(across >= 0, "a grip's thickness is never negative")
 
 		if isDragging {
 			// The divider's whole length, so the split being moved is plain.

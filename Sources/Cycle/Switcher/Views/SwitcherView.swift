@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The panel: what's been typed along the top (only while filtering) and the windows below,
@@ -38,5 +39,6 @@ struct SwitcherView: View {
 			}
 		}
 		.animation(Theme.Motion.fade, value: state.tilingNotice)
+		.environment(\.showsPreviews, state.showsPreviews)
 	}
 }

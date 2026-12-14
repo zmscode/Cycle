@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// Permission status as two compact rows, with Set Up when something is missing.

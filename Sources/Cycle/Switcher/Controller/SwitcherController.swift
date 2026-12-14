@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CycleCore
 
 /// Session state machine — the equivalent of DockDoor's `WindowSwitcherController`
 /// (`_sessionWindowIDs`, `_selectedIndex`, `_isActive`, `_sessionGeneration`,
@@ -10,13 +11,18 @@ final class SwitcherController {
 	let state = SwitcherState()
 	let tap = KeyboardTap()
 	let mru = MRUTracker()
-	let thumbnails = ThumbnailCache()
+	let thumbnails: ThumbnailCache
+	let settings: Settings
+	let permissions: Permissions
+	let permissionsWindow: PermissionsWindow
 	lazy var panel = SwitcherPanel(state: state, controller: self)
 	/// Cycle's settings: under the gear during a session, or on its own when reopened.
 	private(set) lazy var settingsPanel: SettingsPanelController = {
-		let settings = SettingsPanelController(host: self)
-		settings.settings.observer = self
-		return settings
+		let panel = SettingsPanelController(
+			host: self, settings: settings, permissions: permissions,
+			permissionsWindow: permissionsWindow)
+		panel.settings.observer = self
+		return panel
 	}()
 
 	/// `loading` is between ⌘Tab and the window list arriving from the background scan;
@@ -44,6 +50,8 @@ final class SwitcherController {
 	var presentWhenLoaded = false
 	/// Catches a modifier release the tap missed (it can be briefly disabled), so a
 	/// session never stays open eating keys.
+	/// Asks for the Accessibility grant until there is one, so the tap can start.
+	var trustPoll: Timer?
 	var modifierWatchdog: Timer?
 	/// Watchdog checks in a row that found the modifier up. Acting needs two (0.2 s), so a
 	/// momentary misreading of the modifier state can't end a session early.
@@ -65,22 +73,27 @@ final class SwitcherController {
 
 	// Drag-to-tile (see SwitcherController+Tiling).
 	let dragTracker = DragTracker()
-	let tiling = TilingCoordinator()
+	let tiling: TilingCoordinator
 	/// Grips on the board's dividers during a session.
 	let boardDividers = DividerHandles(style: .board)
-	private(set) lazy var tilingOverlay = TilingOverlayPanel(state: state)
+	private(set) lazy var tilingOverlay: TilingOverlayPanel = {
+		let overlay = TilingOverlayPanel(state: state)
+		overlay.delegate = self
+		return overlay
+	}()
 	/// The board's hit layer, for picking up its tiles.
 	let boardTilePanel = BoardTilePanel()
 	/// The click that ends a drag reaches the card too; it mustn't switch windows.
 	var ignoresNextClick = false
 	/// The gap and margin the tiled windows were last placed with; changing either in
 	/// settings re-tiles them (after a short pause, while a slider is still moving).
-	var tilingSpacing = (gap: Settings.tilingGap, margin: Settings.tilingMargin)
+	var tilingSpacing: (gap: Double, margin: Double)
 	var retileWork: DispatchWorkItem?
 	/// The card under the pointer, whether or not hovering has selected it.
 	var pointerWindowID: CGWindowID?
 	/// The menu bar icon, while it's turned on.
 	private(set) lazy var menuBarItem = MenuBarItem(
+		settings: settings,
 		openSettings: { [weak self] in self?.settingsPanel.showStandalone() },
 		applyWorkspace: { [weak self] workspace in self?.tiling.apply(workspace) })
 	/// A context menu is open: the session stays open until it closes.
@@ -95,6 +108,15 @@ final class SwitcherController {
 	var panelScreen: NSScreen? { panel.screen }
 	func panelOwns(_ window: NSWindow?) -> Bool { panel.owns(window) }
 
+	init(settings: Settings, permissions: Permissions, permissionsWindow: PermissionsWindow) {
+		self.settings = settings
+		self.permissions = permissions
+		self.permissionsWindow = permissionsWindow
+		thumbnails = ThumbnailCache(settings: settings)
+		tiling = TilingCoordinator(settings: settings)
+		tilingSpacing = (gap: settings.tilingGap, margin: settings.tilingMargin)
+	}
+
 	func trace(_ message: @autoclosure () -> String) {
 		guard ProcessInfo.processInfo.environment["CYCLE_TRACE"] != nil else { return }
 		FileHandle.standardError.write(
@@ -102,14 +124,11 @@ final class SwitcherController {
 	}
 
 	func start() {
-		assert(tap.delegate == nil, "the controller starts once")
-		// `cycle.config` edited by hand: show the new values and apply them.
-		ConfigStore.shared.onExternalChange = { [weak self] in
-			self?.settingsPanel.settings.reload()
-			self?.settingsChanged()
-		}
-		ConfigStore.shared.watch()
-		assert(ConfigStore.shared.onExternalChange != nil, "hand edits are applied")
+		precondition(tap.delegate == nil, "the controller starts once")
+		// `cycle.config` edited by hand: see `configChangedOutside`.
+		settings.store.delegate = self
+		settings.store.watch()
+		precondition(settings.store.delegate === self, "hand edits are applied")
 		tiling.start()
 		mru.start()
 		setUpDragTracker()
@@ -119,15 +138,23 @@ final class SwitcherController {
 		menuBarItem.update()
 		tap.delegate = self
 		startTapWhenTrusted()
-		assert(tap.delegate === self, "the tap has somewhere to send keys")
+		precondition(tap.delegate === self, "the tap has somewhere to send keys")
 	}
 
 	func startTapWhenTrusted() {
 		if AXIsProcessTrusted(), tap.start() { return }
-		assert(!tap.isRunning, "a running tap needs no retry")
-		DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-			self?.startTapWhenTrusted()
+		precondition(!tap.isRunning, "a running tap needs no retry")
+		guard trustPoll == nil else { return }
+		// P2 exception: macOS announces no Accessibility grant, so this asks once a second
+		// until there is one. The check is one cheap call, and the timer stops with the grant.
+		trustPoll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+			MainActor.assumeIsolated {
+				guard let self, AXIsProcessTrusted(), self.tap.start() else { return }
+				self.trustPoll?.invalidate()
+				self.trustPoll = nil
+			}
 		}
+		precondition(trustPoll != nil, "the grant is waited for")
 	}
 
 	// MARK: Session
@@ -137,12 +164,12 @@ final class SwitcherController {
 	func begin(backward: Bool) {
 		generation += 1
 		let thisGeneration = generation
-		assert(thisGeneration > 0, "the first session is generation 1")
+		precondition(thisGeneration > 0, "the first session is generation 1")
 		phase = .loading
 		scrollRemainder = 0
 		trace("begin gen=\(generation)")
-		sessionModifier = Settings.modifier
-		sessionMode = Settings.activationMode
+		sessionModifier = settings.modifier
+		sessionMode = settings.activationMode
 		pendingSteps = 0
 		startBackward = backward
 		commitWhenLoaded = false
@@ -151,7 +178,7 @@ final class SwitcherController {
 		state.searchQuery = ""
 		startWatchdog()
 
-		loader.load(includeWindowless: Settings.showWindowlessApps) { [weak self] snapshot in
+		loader.load(includeWindowless: settings.showWindowlessApps) { [weak self] snapshot in
 			self?.loaded(snapshot, generation: thisGeneration)
 		}
 
@@ -165,9 +192,9 @@ final class SwitcherController {
 			}
 		}
 		presentationWork = work
-		assert(phase == .loading, "a session starts by loading")
-		assert(Settings.panelDelay >= 0, "the panel's delay is never negative")
-		DispatchQueue.main.asyncAfter(deadline: .now() + Settings.panelDelay, execute: work)
+		precondition(phase == .loading, "a session starts by loading")
+		precondition(settings.panelDelay >= 0, "the panel's delay is never negative")
+		DispatchQueue.main.asyncAfter(deadline: .now() + settings.panelDelay, execute: work)
 	}
 
 	func loaded(_ snapshot: WindowEnumerator.Snapshot, generation thisGeneration: Int) {
@@ -178,8 +205,8 @@ final class SwitcherController {
 		tiling.sessionLoaded(snapshot.windows)
 		mru.touchFrontmost()
 		var windows = mru.sort(snapshot.windows, zOrder: snapshot.zOrder)
-		if Settings.currentSpaceOnly { windows.removeAll { $0.isOnOtherSpace } }
-		if !Settings.includeHiddenWindows {
+		if settings.currentSpaceOnly { windows.removeAll { $0.isOnOtherSpace } }
+		if !settings.includeHiddenWindows {
 			windows.removeAll { $0.isMinimized || $0.isAppHidden }
 		}
 		guard !windows.isEmpty else { return end() }
@@ -189,11 +216,9 @@ final class SwitcherController {
 		state.windows = windows
 		state.images = [:]
 		state.tints = [:]
+		state.showsPreviews = settings.showPreviews
 		for window in windows {
-			if let cached = thumbnails.cached(window.id) {
-				state.images[window.id] = cached.image
-				state.tints[window.id] = cached.tint
-			}
+			if let cached = thumbnails.cached(window.id) { showCapture(cached, for: window.id) }
 		}
 		// Start on the next window (the current one is first), or the last when going back,
 		// then apply any Tab presses made while loading.
@@ -202,12 +227,12 @@ final class SwitcherController {
 		state.selectedID = windows[((start + pendingSteps) % count + count) % count].id
 		// Grouped layout: keep each app's windows together, starting from the same
 		// most-recent window.
-		if Settings.layout == .grouped {
-			state.allWindows = WindowGroup.groupedOrder(windows)
+		if settings.layout == .grouped {
+			state.allWindows = SwitcherGroup.groupedOrder(windows)
 			state.windows = state.allWindows
 		}
-		assert(state.selectedID != nil, "a non-empty list has a selection")
-		assert(state.windows.count == count, "grouping reorders windows, never drops them")
+		precondition(state.selectedID != nil, "a non-empty list has a selection")
+		precondition(state.windows.count == count, "grouping reorders windows, never drops them")
 		thumbnails.prune(keeping: Set(windows.map(\.id)))
 		phase = .active
 
@@ -217,7 +242,7 @@ final class SwitcherController {
 
 	func present() {
 		guard phase == .active else { return }
-		assert(outsideClickMonitor == nil, "a session is shown once")
+		precondition(outsideClickMonitor == nil, "a session is shown once")
 		mouseSelectionInitialLocation = NSEvent.mouseLocation
 		trace("present")
 		panel.show()
@@ -236,25 +261,35 @@ final class SwitcherController {
 	func captureThumbnails() {
 		let thisGeneration = generation
 		let ids = state.windows.filter { !$0.isWindowless }.map(\.id)
-		assert(Set(ids).count == ids.count, "each window is captured once")
-		assert(phase != .idle, "thumbnails are for a session")
+		precondition(Set(ids).count == ids.count, "each window is captured once")
+		precondition(phase != .idle, "thumbnails are for a session")
 		thumbnails.capture(ids, best: false, maxAge: thumbnailMaxAge) { [weak self] id, captured in
 			guard let self, self.generation == thisGeneration else { return }
-			self.state.images[id] = captured.image
-			self.state.tints[id] = captured.tint
+			self.showCapture(captured, for: id)
 		}
+	}
+
+	/// Puts a capture on its card. Only the session's windows have cards, so the images
+	/// never outnumber them, and the next session starts from none.
+	func showCapture(_ captured: ThumbnailCache.Captured, for id: CGWindowID) {
+		guard state.allWindows.contains(where: { $0.id == id }) else { return }
+		state.images[id] = captured.image
+		state.tints[id] = captured.tint
+		precondition(state.images.count <= state.allWindows.count, "an image per window at most")
 	}
 
 	func commit() {
 		let before = phase
-		defer { assert(phase != .active || before == .active, "committing never shows a session") }
+		defer {
+			precondition(phase != .active || before == .active, "committing never shows a session")
+		}
 		switch phase {
 		case .loading:
 			// Switch as soon as the list arrives; until then keys are the user's again.
 			commitWhenLoaded = true
 			presentationWork?.cancel()
 			stopWatchdog()
-			assert(!ownsKeyboard, "keys go back to the user while the list loads")
+			precondition(!ownsKeyboard, "keys go back to the user while the list loads")
 		case .active:
 			commitNow()
 		case .idle:
@@ -265,9 +300,9 @@ final class SwitcherController {
 	func commitNow() {
 		let target = state.selected
 		end()
-		assert(phase == .idle, "the session is over before the switch")
+		precondition(phase == .idle, "the session is over before the switch")
 		guard let target else { return }
-		assert(target.id != 0, "window 0 means no window")
+		precondition(target.id != 0, "window 0 means no window")
 		focuser.focus(target)
 		mru.touch(target.id)
 	}
@@ -298,8 +333,8 @@ final class SwitcherController {
 		state.markedIDs = []
 		state.tilingNotice = nil
 		panel.hide()
-		assert(outsideClickMonitor == nil, "the click monitor goes with the session")
-		assert(modifierWatchdog == nil, "the watchdog goes with the session")
+		precondition(outsideClickMonitor == nil, "the click monitor goes with the session")
+		precondition(modifierWatchdog == nil, "the watchdog goes with the session")
 	}
 
 	func startWatchdog() {
@@ -308,10 +343,10 @@ final class SwitcherController {
 		let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
 			MainActor.assumeIsolated { self?.checkModifier() }
 		}
-		assert(modifierWatchdog == nil, "one watchdog at a time")
+		precondition(modifierWatchdog == nil, "one watchdog at a time")
 		RunLoop.main.add(timer, forMode: .common)
 		modifierWatchdog = timer
-		assert(releasedChecks == 0, "a new watchdog counts from zero")
+		precondition(releasedChecks == 0, "a new watchdog counts from zero")
 	}
 
 	func stopWatchdog() {
@@ -325,10 +360,18 @@ final class SwitcherController {
 			return
 		}
 		releasedChecks += 1
-		assert(releasedChecks > 0, "a released check counts")
+		precondition(releasedChecks > 0, "a released check counts")
 		guard releasedChecks >= 2 else { return }
-		assert(ownsKeyboard, "only a session that owns the keyboard is committed")
+		precondition(ownsKeyboard, "only a session that owns the keyboard is committed")
 		trace("watchdog commit")
 		commit()
+	}
+}
+
+extension SwitcherController: ConfigStoreDelegate {
+	/// `cycle.config` was edited by hand: show the new values and apply them.
+	func configChangedOutside() {
+		settingsPanel.settings.reload()
+		settingsChanged()
 	}
 }

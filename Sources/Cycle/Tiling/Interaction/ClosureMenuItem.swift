@@ -1,4 +1,5 @@
 import AppKit
+import CycleCore
 
 /// A menu item that runs a closure.
 final class ClosureMenuItem: NSMenuItem {
@@ -6,12 +7,13 @@ final class ClosureMenuItem: NSMenuItem {
 
 	init(_ title: String, systemImage: String? = nil, handler: @escaping () -> Void) {
 		self.handler = handler
+		// P8 exception: NSMenuItem calls back only through target–action.
 		super.init(title: title, action: #selector(run), keyEquivalent: "")
 		target = self
-		assert(!title.isEmpty, "a menu item has a title")
+		precondition(!title.isEmpty, "a menu item has a title")
 		if let systemImage {
 			image = NSImage(systemSymbolName: systemImage, accessibilityDescription: nil)
-			assert(image != nil, "the symbol exists")
+			precondition(image != nil, "the symbol exists")
 		}
 	}
 

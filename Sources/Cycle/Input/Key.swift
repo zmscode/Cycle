@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 import CoreGraphics
+import CycleCore
 
 /// Virtual key codes the switcher responds to.
 enum Key {

@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The list layout's detail pane: the highlighted window's preview with its controls, and
@@ -40,7 +41,7 @@ struct WindowPreviewPane: View {
 				}
 			}
 			Spacer(minLength: 0)
-			SwitcherKeyHints()
+			SwitcherKeyHints(modifier: controller.settings.modifier)
 		}
 		.padding(Theme.Panel.padding)
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

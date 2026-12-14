@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// The list layout: windows as rows with large app icons on the left, a big preview of

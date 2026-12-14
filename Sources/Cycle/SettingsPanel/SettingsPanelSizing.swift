@@ -1,4 +1,5 @@
 import CoreGraphics
+import CycleCore
 import Observation
 
 /// How tall the settings panel may be where it's opening: the space on its screen below

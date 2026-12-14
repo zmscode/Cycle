@@ -1,31 +1,44 @@
 import AppKit
 import ApplicationServices
+import CycleCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-	private let controller = SwitcherController()
+	// The app's one store, permissions and setup window, made here and passed down.
+	private let settings: Settings
+	private let permissions: Permissions
+	private let permissionsWindow: PermissionsWindow
+	private let controller: SwitcherController
+
+	override init() {
+		settings = Settings(store: ConfigStore(directory: ConfigStore.defaultDirectory))
+		permissions = Permissions(settings: settings)
+		permissionsWindow = PermissionsWindow(permissions: permissions)
+		controller = SwitcherController(
+			settings: settings, permissions: permissions, permissionsWindow: permissionsWindow)
+		super.init()
+	}
 
 	func applicationDidFinishLaunching(_ notification: Notification) {
-		assert(NSApp.delegate === self, "launch reaches the app's own delegate")
+		precondition(NSApp.delegate === self, "launch reaches the app's own delegate")
 		controller.start()
-		assert(ConfigStore.shared.onExternalChange != nil, "the controller watches cycle.config")
+		precondition(settings.store.delegate === controller, "the controller watches cycle.config")
 		// A window, not just the system prompts: the Screen Recording prompt only ever
 		// appears once, and both are easy to dismiss.
-		if !Permissions.shared.allGranted || CommandLine.arguments.contains("--setup") {
-			PermissionsWindow.shared.show()
+		if !permissions.allGranted || CommandLine.arguments.contains("--setup") {
+			permissionsWindow.show()
 		}
-		// `--workspace <name>` with no Cycle running before: apply it once windows are known.
+		// `--workspace <name>` with no Cycle running before. Applying it reads the windows
+		// itself, and waits for the apps it opens.
 		let arguments = CommandLine.arguments
 		if let index = arguments.firstIndex(of: "--workspace"),
 			arguments.indices.contains(index + 1)
 		{
-			// Windows are read once the tap and the scan are going; a second is enough for both.
-			DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-				self?.controller.applyWorkspace(named: arguments[index + 1])
-			}
+			controller.applyWorkspace(named: arguments[index + 1])
 		}
 		// `--settings` opens the settings panel at launch (for checking its layout).
 		if CommandLine.arguments.contains("--settings") {
+			// P2 exception: a debugging flag; the panel opens after launch has settled.
 			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
 				self?.controller.settingsPanel.showStandalone()
 			}
@@ -37,9 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 	func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool)
 		-> Bool
 	{
-		assert(sender === NSApp, "only Cycle itself is reopened")
+		precondition(sender === NSApp, "only Cycle itself is reopened")
 		controller.settingsPanel.showStandalone()
-		assert(controller.settingsPanel.isVisible, "reopening shows settings")
+		precondition(controller.settingsPanel.isVisible, "reopening shows settings")
 		return false
 	}
 

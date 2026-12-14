@@ -1,3 +1,4 @@
+import CycleCore
 import SwiftUI
 
 /// Actions on a card's window, from its controls or the keyboard. DockDoor's equivalent
@@ -22,8 +23,8 @@ enum CardAction: CaseIterable {
 				("Full Screen", "arrow.up.left.and.arrow.down.right", Theme.Colors.fullScreen)
 			case .hide: ("Hide App", "eye.slash", Theme.Colors.hide)
 			}
-		assert(!traits.title.isEmpty, "every action is named for VoiceOver")
-		assert(!traits.systemImage.contains(" "), "a symbol name has no spaces")
+		precondition(!traits.title.isEmpty, "every action is named for VoiceOver")
+		precondition(!traits.systemImage.contains(" "), "a symbol name has no spaces")
 		return traits
 	}
 }
