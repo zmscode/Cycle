@@ -10,6 +10,7 @@ extension TilingBoard {
 		-> RiftLayout<CGWindowID>?
 	{
 		guard let first = ids.first else { return nil }
+		assert(Set(ids).count == ids.count, "each window is picked up once")
 		if case .preset(let preset, let slot) = target {
 			return applying(preset, putting: ids, from: slot, offset: slotOffset)
 		}
@@ -20,6 +21,7 @@ extension TilingBoard {
 		for id in ids where rest?.contains(id) == true {
 			rest = rest?.removing(.pane(id))?.remaining
 		}
+		assert(ids.allSatisfy { rest?.contains($0) != true }, "the dragged windows are lifted out")
 		switch target {
 		case .fill, .preset:
 			return Self.row(ids, along: .horizontal)
@@ -37,6 +39,8 @@ extension TilingBoard {
 	}
 
 	private func dropping(_ id: CGWindowID, on target: TileTarget) -> RiftLayout<CGWindowID>? {
+		precondition(id != kCGNullWindowID, "a dragged window has an ID")
+		assert(!TilingSlot.isPlaceholder(id), "an empty slot is never dragged")
 		guard let layout, layout.paneIDs != [id] else { return .pane(id) }
 		switch target {
 		case .fill, .preset:
@@ -75,9 +79,13 @@ extension TilingBoard {
 			guard !waiting.isEmpty else { break }
 			assigned[other] = waiting.removeFirst()
 		}
-		return preset.layout(mainShare: mainShare).mapPanes {
+		assert(Set(assigned.values).count == assigned.count, "a window takes one slot")
+		let result = preset.layout(mainShare: mainShare).mapPanes {
 			assigned[$0] ?? TilingSlot.placeholder($0)
 		}
+		let held = result.paneIDs.filter(TilingSlot.isPlaceholder).count
+		assert(result.paneIDs.count == assigned.count + held, "every slot is filled or held")
+		return result
 	}
 
 	/// Which slot of `preset` each of `ids` takes. One window goes in `slot`, the one under
@@ -98,17 +106,25 @@ extension TilingBoard {
 		for (slot, id) in zip(order, rotated) {
 			if let id { assigned[slot] = id }
 		}
+		assert(assigned.count <= order.count, "at most one window per slot")
+		assert(Set(assigned.values).count == assigned.count, "a window takes one slot")
 		return assigned
 	}
 
 	/// `ids` side by side along `axis`, sharing it evenly.
 	private static func row(_ ids: [CGWindowID], along axis: RiftAxis) -> RiftLayout<CGWindowID> {
-		guard let first = ids.first else { preconditionFailure("an empty row") }
-		guard ids.count > 1 else { return .pane(first) }
-		return .split(
-			RiftSplit(
-				axis: axis, position: 1 / Double(ids.count), first: .pane(first),
-				second: row(Array(ids.dropFirst()), along: axis)))
+		guard let last = ids.last else { preconditionFailure("an empty row") }
+		// Folded from the end: the split at index i gives its pane 1 / (panes from i on).
+		var result = RiftLayout<CGWindowID>.pane(last)
+		for (index, id) in ids.dropLast().enumerated().reversed() {
+			let remaining = ids.count - index
+			result = .split(
+				RiftSplit(
+					axis: axis, position: 1 / Double(remaining), first: .pane(id), second: result))
+		}
+		assert(result.paneIDs.count == ids.count, "every window is in the row")
+		assert(result.paneIDs.first == ids.first, "the row keeps the windows' order")
+		return result
 	}
 
 	/// The current layout with `ids` in its empty slots (main slot first), when it's already
@@ -125,11 +141,13 @@ extension TilingBoard {
 			? preset.readingOrder(mainShare: mainShare) : preset.slotOrder(mainShare: mainShare)
 		let empty = order.filter { layout.contains(TilingSlot.placeholder($0)) }
 		guard !incoming.isEmpty, empty.count >= incoming.count else { return nil }
+		assert(Set(incoming).count == incoming.count, "each window is placed once")
 		var result = layout
 		for (slot, id) in zip(empty, incoming) {
 			result =
 				result.replacing(.pane(TilingSlot.placeholder(slot))) { _ in .pane(id) } ?? result
 		}
+		assert(incoming.allSatisfy(result.contains), "every incoming window is placed")
 		return result
 	}
 
@@ -139,14 +157,23 @@ extension TilingBoard {
 
 	/// Whether two layouts split the same way, whatever their panes.
 	private static func sameShape<A, B>(_ a: RiftLayout<A>, _ b: RiftLayout<B>) -> Bool {
-		switch (a, b) {
-		case (.pane, .pane):
-			return true
-		case (.split(let x), .split(let y)):
-			return x.axis == y.axis && abs(x.position - y.position) < 0.01
-				&& sameShape(x.first, y.first) && sameShape(x.second, y.second)
-		default:
-			return false
+		var pairs: [(RiftLayout<A>, RiftLayout<B>)] = [(a, b)]
+		var compared = 0
+		while let pair = pairs.popLast() {
+			compared += 1
+			switch pair {
+			case (.pane, .pane):
+				continue
+			case (.split(let x), .split(let y)):
+				guard x.axis == y.axis, abs(x.position - y.position) < 0.01 else { return false }
+				pairs.append((x.first, y.first))
+				pairs.append((x.second, y.second))
+			default:
+				return false
+			}
 		}
+		assert(compared >= 1, "at least the roots are compared")
+		assert(a.paneIDs.count == b.paneIDs.count, "the same shape has the same panes")
+		return true
 	}
 }

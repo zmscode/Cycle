@@ -7,6 +7,7 @@ extension TilingBoard {
 	/// The target under `point` (overlay coordinates) for dragging `ids`, or nil when the
 	/// pointer is off the board or over one of the dragged windows' own tiles.
 	func target(at point: CGPoint, dragging ids: [CGWindowID]) -> TileTarget? {
+		precondition(!ids.isEmpty, "a drag picks up at least one window")
 		for chip in placement.chips where chip.rect.insetBy(dx: -4, dy: -4).contains(point) {
 			let slots = Self.chipFrames(chip.preset, in: chip.rect, mainShare: mainShare)
 			guard let slot = Self.nearest(point, in: slots) else { continue }
@@ -18,6 +19,7 @@ extension TilingBoard {
 		let clamped = CGPoint(
 			x: min(max(point.x, rect.minX), rect.maxX), y: min(max(point.y, rect.minY), rect.maxY))
 		let real = toScreen(clamped)
+		assert(clamped.x <= rect.maxX, "the pointer is clamped onto the board")
 		let dragged = Set(ids)
 		// Nothing else tiled here (empty slots aside): the dragged windows take the screen.
 		guard let layout, layout.paneIDs.contains(where: { !dragged.contains($0) }) else {
@@ -58,7 +60,10 @@ extension TilingBoard {
 				preset.layout(mainShare: mainShare).geometry(in: tileArea, metrics: metrics)
 				.paneFrames[slot] ?? tileArea
 		}
-		return toBoard(area)
+		assert(area.width <= tileArea.width + 1, "a highlight is within the tiling area")
+		let board = toBoard(area)
+		assert(board.width <= rect.width + 1, "the highlight is drawn within the board")
+		return board
 	}
 
 	/// The key whose frame is nearest `point` (zero inside it).

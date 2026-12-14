@@ -12,8 +12,31 @@
 		private static let visible = CGRect(x: 0, y: 70, width: 1504, height: 746)
 		private static let switcher = CGRect(x: 302, y: 340, width: 900, height: 180)
 
-		static func run(into folder: URL) {
-			try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		/// The fixture every board render shares: four windows, the halves layout and the board.
+		private struct Scene {
+			let state: SwitcherState
+			let halves: RiftLayout<CGWindowID>
+			let placement: BoardPlacement
+			let board: TilingBoard
+		}
+
+		static func run(into folder: URL) throws {
+			precondition(folder.isFileURL, "frames are written to a folder on disk")
+			try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+			let scene = makeScene()
+			var log: [String] = []
+			try renderDrags(scene, into: folder, log: &log)
+			try renderBoardOnly(scene, into: folder)
+			try renderEditor(currentLayout: scene.halves, into: folder)
+			log += rowRemovals()
+			try renderSwitchers(into: folder)
+			try log.joined(separator: "\n").write(
+				to: folder.appending(path: "log.txt"), atomically: true, encoding: .utf8)
+			assert(!log.isEmpty, "every run renders drags")
+			print("rendered \(log.count) frames to \(folder.path)")
+		}
+
+		private static func makeScene() -> Scene {
 			let windows = [
 				window(1, "Helium", CGRect(x: 0, y: 30, width: 747, height: 746)),
 				window(2, "Zed", CGRect(x: 757, y: 30, width: 747, height: 746)),
@@ -31,7 +54,8 @@
 			}
 			let halves: RiftLayout<CGWindowID> = .split(
 				RiftSplit(axis: .horizontal, position: 0.5, first: .pane(1), second: .pane(2)))
-			let presets = Settings.tilingPresets.isEmpty ? [.builtin(.halves)] : Settings.tilingPresets
+			let saved = Settings.tilingPresets
+			let presets = saved.isEmpty ? [.builtin(.halves)] : saved
 			let placement = TilingOverlayPanel.placement(
 				frame: frame, visible: visible, switcher: switcher, presets: presets)
 			let board = TilingBoard(
@@ -40,116 +64,143 @@
 					x: visible.minX, y: frame.maxY - visible.maxY, width: visible.width,
 					height: visible.height),
 				placement: placement, displayScale: 2)
+			assert(state.windows.count == colors.count, "every window has a color")
+			assert(board.layout?.paneIDs.count == 2, "the board starts as halves")
+			return Scene(state: state, halves: halves, placement: placement, board: board)
+		}
 
-			var log: [String] = []
-			func render(_ name: String, dragging ids: [CGWindowID], at point: CGPoint) {
-				var drag = WindowDrag(
-					windowID: ids[0], windowIDs: ids, screen: NSScreen.main!, board: board,
-					pointer: point, target: nil)
-				drag.target = board.target(at: point, dragging: ids)
-				state.drag = drag
-				let crop = placement.card.insetBy(dx: -90, dy: -90)
-				let view = TilingOverlayView(state: state)
-					.frame(width: frame.width, height: frame.height)
-					.background(Color(white: 0.12))
-				let renderer = ImageRenderer(content: view)
-				renderer.scale = 2
-				guard let cg = renderer.cgImage,
-					let cropped = cg.cropping(
-						to: CGRect(
-							x: crop.minX * 2, y: crop.minY * 2, width: crop.width * 2,
-							height: crop.height * 2))
-				else { return }
-				let rep = NSBitmapImageRep(cgImage: cropped)
-				try? rep.representation(using: .png, properties: [:])?.write(
-					to: folder.appending(path: "\(name).png"))
+		/// One drag frame: the board with `ids` picked up and the pointer at `point`.
+		private static func renderDrag(
+			_ scene: Scene, named name: String, dragging ids: [CGWindowID], at point: CGPoint,
+			into folder: URL
+		) throws -> String {
+			precondition(!ids.isEmpty, "a drag picks up at least one window")
+			precondition(!name.isEmpty, "each frame needs a file name")
+			guard let screen = NSScreen.main else { throw HarnessError.noScreen }
+			var drag = WindowDrag(
+				windowID: ids[0], windowIDs: ids, screen: screen, board: scene.board,
+				pointer: point, target: nil)
+			drag.target = scene.board.target(at: point, dragging: ids)
+			scene.state.drag = drag
+			let crop = scene.placement.card.insetBy(dx: -90, dy: -90)
+			let view = TilingOverlayView(state: scene.state)
+				.frame(width: frame.width, height: frame.height)
+				.background(Color(white: 0.12))
+			try write(view, crop: crop, to: folder.appending(path: "\(name).png"))
+			let preview = drag.preview.map { String(describing: $0.paneIDs) } ?? "none"
+			return "\(name)\t\(String(describing: drag.target))\tpreview: \(preview)"
+		}
+
+		/// Sweeps across the board, dragging an untiled window, a tiled one and a group.
+		private static func renderDrags(
+			_ scene: Scene, into folder: URL, log: inout [String]
+		) throws {
+			let before = log.count
+			assert(!scene.placement.chips.isEmpty, "the board shows at least one preset")
+			let b = scene.placement.screen
+			func render(_ name: String, _ ids: [CGWindowID], _ point: CGPoint) throws {
+				assert(!ids.isEmpty, "a drag picks up a window")
+				assert(scene.placement.card.contains(point), "the pointer stays over the card")
 				log.append(
-					"\(name)\t\(String(describing: drag.target))\tpreview: \(drag.preview.map { String(describing: $0.paneIDs) } ?? "none")"
-				)
+					try renderDrag(scene, named: name, dragging: ids, at: point, into: folder))
 			}
-
-			let b = placement.screen
-			// Sweeps across the board's middle, dragging an untiled window and a tiled one.
 			for step in 0...10 {
 				let x = b.minX + 4 + (b.width - 8) * CGFloat(step) / 10
-				render(
-					String(format: "a-untiled-x%02d", step), dragging: [3],
-					at: CGPoint(x: x, y: b.midY))
-				render(
-					String(format: "b-tiled-x%02d", step), dragging: [1],
-					at: CGPoint(x: x, y: b.midY))
+				let point = CGPoint(x: x, y: b.midY)
+				try render(String(format: "a-untiled-x%02d", step), [3], point)
+				try render(String(format: "b-tiled-x%02d", step), [1], point)
 			}
 			for step in 0...6 {
 				let y = b.minY + 4 + (b.height - 8) * CGFloat(step) / 6
-				render(
-					String(format: "c-untiled-y%02d", step), dragging: [3],
-					at: CGPoint(x: b.midX + b.width / 4, y: y))
+				let point = CGPoint(x: b.midX + b.width / 4, y: y)
+				try render(String(format: "c-untiled-y%02d", step), [3], point)
 			}
-			render(
-				"d-group-center", dragging: [3, 4],
-				at: CGPoint(x: b.minX + b.width * 0.75, y: b.midY))
+			try render("d-group-center", [3, 4], CGPoint(x: b.minX + b.width * 0.75, y: b.midY))
 			// Marked windows fill slots left to right by mark, whichever slot is hovered.
-			if let halves = placement.chips.first {
-				render(
-					"e-halves-right-slot", dragging: [3, 4],
-					at: CGPoint(x: halves.rect.maxX - 4, y: halves.rect.midY))
+			if let halves = scene.placement.chips.first {
+				let point = CGPoint(x: halves.rect.maxX - 4, y: halves.rect.midY)
+				try render("e-halves-right-slot", [3, 4], point)
 			}
-			for chip in placement.chips {
-				render(
-					"e-chip-\(chip.preset.id)", dragging: [3, 4],
-					at: CGPoint(x: chip.rect.minX + 4, y: chip.rect.minY + 4))
+			for chip in scene.placement.chips {
+				let point = CGPoint(x: chip.rect.minX + 4, y: chip.rect.minY + 4)
+				try render("e-chip-\(chip.preset.id)", [3, 4], point)
 			}
-			// The board on its own (a session on a tiled screen, nothing picked up).
-			state.drag = nil
-			state.board = board
-			do {
-				let crop = placement.card.insetBy(dx: -20, dy: -20)
-				let view = TilingOverlayView(state: state)
-					.frame(width: frame.width, height: frame.height)
-					.background(Color(white: 0.12))
-				write(view, crop: crop, to: folder.appending(path: "f-board-only.png"))
-			}
-			// The preset editor, part way through making a preset.
+			assert(log.count > before, "the sweeps render frames")
+		}
+
+		/// The board on its own (a session on a tiled screen, nothing picked up).
+		private static func renderBoardOnly(_ scene: Scene, into folder: URL) throws {
+			assert(scene.state.drag != nil, "the drags ran first")
+			scene.state.drag = nil
+			scene.state.board = scene.board
+			assert(scene.state.board != nil, "the board is shown")
+			let crop = scene.placement.card.insetBy(dx: -20, dy: -20)
+			let view = TilingOverlayView(state: scene.state)
+				.frame(width: frame.width, height: frame.height)
+				.background(Color(white: 0.12))
+			try write(view, crop: crop, to: folder.appending(path: "f-board-only.png"))
+		}
+
+		/// The preset editor, part way through making a preset.
+		private static func renderEditor(
+			currentLayout: RiftLayout<CGWindowID>, into folder: URL
+		) throws {
 			var draft = PresetDraft(
 				startingWith: BuiltinPreset.mainStack.layout(mainShare: 0.6), name: "Coding")
+			let panes = draft.layout.paneIDs.count
 			if let stack = draft.layout.paneIDs.last { draft.split(stack, along: .horizontal) }
+			assert(panes > 1, "main and stack are two panes")
+			assert(draft.layout.paneIDs.count == panes + 1, "the split adds a pane")
 			let editor = PresetEditor(
-				draft: .constant(draft), currentLayout: halves.mapPanes { Int($0) }, onSave: {},
-				onCancel: {}, onDelete: {}, onEditingText: { _ in }
+				draft: .constant(draft), currentLayout: currentLayout.mapPanes { Int($0) },
+				onSave: {}, onCancel: {}, onDelete: {}, onEditingText: { _ in }
 			)
 			.padding(10)
 			.frame(width: 276)
 			.background(Color(white: 0.16))
 			.environment(\.colorScheme, .dark)
-			write(editor, crop: nil, to: folder.appending(path: "g-editor.png"))
+			try write(editor, crop: nil, to: folder.appending(path: "g-editor.png"))
+		}
 
-			// Rows close up in proportion.
-			let thirds = BuiltinPreset.thirds.layout(mainShare: 0.6).mapPanes { CGWindowID($0 + 1) }
+		/// Rows close up in proportion: the widths left after removing pane 2.
+		private static func rowRemovals() -> [String] {
+			let thirds = BuiltinPreset.thirds.layout(mainShare: 0.6)
+				.mapPanes { CGWindowID($0 + 1) }
+			let rest: RiftLayout<CGWindowID> = .split(
+				RiftSplit(axis: .horizontal, position: 0.5, first: .pane(2), second: .pane(3)))
 			let uneven: RiftLayout<CGWindowID> = .split(
-				RiftSplit(
-					axis: .horizontal, position: 0.6, first: .pane(1),
-					second: .split(
-						RiftSplit(axis: .horizontal, position: 0.5, first: .pane(2), second: .pane(3)))))
-			for (name, tree) in [("thirds", thirds), ("60-20-20", uneven)] {
-				let rest = tree.removingProportionally(2)
-				let frames = rest?.geometry(
-					in: CGRect(x: 0, y: 0, width: 1200, height: 100),
-					metrics: RiftMetrics(dividerThickness: 0, minimumPaneSize: .zero)
-				).paneFrames ?? [:]
-				log.append("remove 2 from \(name): " + frames.sorted { $0.key < $1.key }
-					.map { "\($0.key)=\(Int($0.value.width))" }.joined(separator: " "))
+				RiftSplit(axis: .horizontal, position: 0.6, first: .pane(1), second: rest))
+			let metrics = RiftMetrics(dividerThickness: 0, minimumPaneSize: .zero)
+			let lines = [("thirds", thirds), ("60-20-20", uneven)].map { name, tree in
+				let frames =
+					tree.removingProportionally(2)?.geometry(
+						in: CGRect(x: 0, y: 0, width: 1200, height: 100), metrics: metrics
+					).paneFrames ?? [:]
+				let widths = frames.sorted { $0.key < $1.key }
+					.map { "\($0.key)=\(Int($0.value.width))" }
+				return "remove 2 from \(name): " + widths.joined(separator: " ")
 			}
-			renderSwitchers(into: folder)
-			try? log.joined(separator: "\n").write(
-				to: folder.appending(path: "log.txt"), atomically: true, encoding: .utf8)
-			print("rendered \(log.count) frames to \(folder.path)")
+			assert(thirds.paneIDs.count == 3, "thirds has three panes")
+			assert(lines.count == 2, "one line per tree")
+			return lines
+		}
+
+		private enum HarnessError: Error {
+			case noScreen
+			case noImage(URL)
+			case noPNG(URL)
 		}
 
 		/// The switcher with previews off, grid and grouped, using real apps' icons.
-		private static func renderSwitchers(into folder: URL) {
-			let apps = ["com.apple.finder", "com.apple.Safari", "com.apple.Terminal", "com.apple.Notes"]
-				.compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+		private static func renderSwitchers(into folder: URL) throws {
+			let ids = [
+				"com.apple.finder", "com.apple.Safari", "com.apple.Terminal", "com.apple.Notes",
+			]
+			let apps = ids.compactMap {
+				NSRunningApplication.runningApplications(withBundleIdentifier: $0).first
+			}
 			let running = apps.isEmpty ? [NSRunningApplication.current] : apps
+			assert(!running.isEmpty, "Cycle itself is always running")
 			var windows: [SwitcherWindow] = []
 			for (index, app) in running.enumerated() {
 				for n in 0..<(index == 0 ? 2 : 1) {
@@ -163,8 +214,9 @@
 							isWindowless: false))
 				}
 			}
-			Settings.previewsOverride = false
-			defer { Settings.previewsOverride = nil }
+			ConfigStore.shared.previewsOverride = false
+			defer { ConfigStore.shared.previewsOverride = nil }
+			assert(windows.count > 1, "the first app has two windows")
 			let controller = SwitcherController()
 			controller.state.windows = windows
 			controller.state.allWindows = windows
@@ -185,14 +237,16 @@
 				.glassSheet()
 				.padding(40)
 				.background(Color(white: 0.35))
-				write(view, crop: nil, to: folder.appending(path: "h-no-previews-\(style).png"))
+				try write(view, crop: nil, to: folder.appending(path: "h-no-previews-\(style).png"))
 			}
+			assert(controller.state.windows.count == windows.count, "grouping keeps every window")
 		}
 
-		private static func write<V: View>(_ view: V, crop: CGRect?, to url: URL) {
+		private static func write<V: View>(_ view: V, crop: CGRect?, to url: URL) throws {
 			let renderer = ImageRenderer(content: view)
 			renderer.scale = 2
-			guard var cg = renderer.cgImage else { return }
+			guard var cg = renderer.cgImage else { throw HarnessError.noImage(url) }
+			assert(cg.width > 0, "a rendered view has pixels")
 			if let crop,
 				let cropped = cg.cropping(
 					to: CGRect(
@@ -201,21 +255,26 @@
 			{
 				cg = cropped
 			}
-			try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(
-				to: url)
+			let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
+			guard let png else { throw HarnessError.noPNG(url) }
+			assert(!png.isEmpty, "a PNG has a header")
+			try png.write(to: url)
 		}
 
 		private static func window(_ id: CGWindowID, _ name: String, _ bounds: CGRect)
 			-> SwitcherWindow
 		{
-			SwitcherWindow(
+			assert(id != 0, "window 0 means no window")
+			assert(!bounds.isEmpty, "a test window has a size")
+			return SwitcherWindow(
 				id: id, pid: 0, appName: name, bundleID: "test.\(name)", title: name,
 				bounds: bounds, axElement: nil, isMinimized: false, isAppHidden: false,
 				isOnOtherSpace: false, isWindowless: false)
 		}
 
 		private static func image(_ text: String, _ color: NSColor) -> NSImage {
-			NSImage(size: CGSize(width: 800, height: 600), flipped: false) { rect in
+			assert(!text.isEmpty, "the label names the window")
+			let image = NSImage(size: CGSize(width: 800, height: 600), flipped: false) { rect in
 				color.setFill()
 				rect.fill()
 				let attributes: [NSAttributedString.Key: Any] = [
@@ -224,6 +283,8 @@
 				(text as NSString).draw(at: CGPoint(x: 40, y: 220), withAttributes: attributes)
 				return true
 			}
+			assert(image.size.width > 0, "the placeholder has a size")
+			return image
 		}
 	}
 #endif

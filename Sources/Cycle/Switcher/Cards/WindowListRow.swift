@@ -44,14 +44,14 @@ struct WindowListRow: View {
 			}
 		}
 		.contentShape(shape)
-		.onHover(perform: hoverChanged)
+		.onHover(perform: hoverChanged(isInside:))
 		.onTapGesture(perform: select)
 		.accessibilityElement(children: .combine)
 		.accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
 		.tilingAccessibilityActions(window.id, controller: controller)
 	}
 
-	private func hoverChanged(_ inside: Bool) {
+	private func hoverChanged(isInside inside: Bool) {
 		if inside { controller.hover(window.id) } else { controller.hoverEnded(window.id) }
 	}
 

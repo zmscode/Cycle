@@ -4,7 +4,7 @@ import SwiftUI
 /// The setup window: one row per permission, live status, and a draggable Cycle icon to
 /// drop into System Settings' list. While Settings is open the window docks beside it.
 @MainActor
-final class PermissionsWindow {
+final class PermissionsWindow: PermissionsObserver {
 	static let shared = PermissionsWindow()
 	private var window: NSWindow?
 	private let sidecar = SettingsSidecar()
@@ -14,9 +14,10 @@ final class PermissionsWindow {
 	private var openedStep: Permissions.Step?
 
 	func show() {
-		Permissions.shared.onChange = { [weak self] in self?.advance() }
+		Permissions.shared.observer = self
 		Permissions.shared.refresh()
 		Permissions.shared.startPolling()
+		assert(Permissions.shared.observer === self, "grants changing move the steps on")
 		if window == nil {
 			let window = NSWindow(
 				contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
@@ -31,10 +32,13 @@ final class PermissionsWindow {
 			window.center()
 			self.window = window
 		}
+		assert(window != nil, "the window exists once shown")
 		NSApp.activate()
 		window?.makeKeyAndOrderFront(nil)
 		advance()
 	}
+
+	func permissionsChanged() { advance() }
 
 	/// Opens System Settings at the current step's list: Accessibility first, then, once
 	/// Cycle is detected there, Screen Recording. Finishing undocks the window.
@@ -44,6 +48,7 @@ final class PermissionsWindow {
 		{
 			openedStep = .accessibility
 			openPane(Permissions.Step.accessibility.pane)
+			assert(window?.level != .normal || window == nil, "the window floats over Settings")
 			return
 		}
 		guard let step = Permissions.shared.step else {
@@ -59,24 +64,30 @@ final class PermissionsWindow {
 		guard step != openedStep else { return }
 		openedStep = step
 		openPane(step.pane)
+		assert(openedStep == Permissions.shared.step, "the opened pane is the missing grant's")
 	}
 
 	/// Opens the pane for `pane` and docks beside System Settings, floating so the window
 	/// (and the icon to drag) stays visible over it.
 	func openPane(_ pane: String) {
+		assert(Permissions.Step(rawValue: pane) != nil, "only the setup steps' panes are opened")
 		Permissions.shared.openSettings(pane)
 		guard let window else { return }
 		window.level = .floating
 		sidecar.follow(with: window)
+		assert(window.level == .floating, "the window stays over System Settings")
 	}
 
 	func iconDrag(_ phase: DraggableAppIcon.Phase) {
 		switch phase {
 		case .began:
-			if let settings = SystemSettingsWindow.find() { dropGuide.show(target: settings) }
+			guard let settings = SystemSettingsWindow.find() else { return }
+			assert(!settings.frame.isEmpty, "System Settings' window has a size")
+			dropGuide.show(target: settings)
 		case .ended:
 			dropGuide.hide()
 			Permissions.shared.refresh()
+			assert(window != nil, "the icon is dragged out of the setup window")
 		}
 	}
 }

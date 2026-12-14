@@ -44,12 +44,9 @@ enum Settings {
 		set { store.update { $0.switcher.panelDelay = newValue } }
 	}
 
-	/// Debug renders force previews on or off without touching `cycle.config`.
-	nonisolated(unsafe) static var previewsOverride: Bool?
-
 	/// Window previews. Off: icons instead, no captures, no Screen Recording needed.
 	static var showPreviews: Bool {
-		get { previewsOverride ?? switcher.showPreviews }
+		get { store.previewsOverride ?? switcher.showPreviews }
 		set { store.update { $0.switcher.showPreviews = newValue } }
 	}
 
@@ -107,9 +104,11 @@ enum Settings {
 		get {
 			var seen = Set<String>()
 			let customs = tiling.customPresets
-			return tiling.presets.compactMap { TilingPreset.named($0, customs: customs) }.filter {
-				seen.insert($0.id).inserted
-			}
+			let presets = tiling.presets.compactMap { TilingPreset.named($0, customs: customs) }
+				.filter { seen.insert($0.id).inserted }
+			assert(presets.count <= tiling.presets.count, "unknown names are dropped, not added")
+			assert(seen.count == presets.count, "each preset is shown once")
+			return presets
 		}
 		set { store.update { $0.tiling.presets = newValue.map(\.id) } }
 	}

@@ -8,8 +8,10 @@ final class ClosureMenuItem: NSMenuItem {
 		self.handler = handler
 		super.init(title: title, action: #selector(run), keyEquivalent: "")
 		target = self
+		assert(!title.isEmpty, "a menu item has a title")
 		if let systemImage {
 			image = NSImage(systemSymbolName: systemImage, accessibilityDescription: nil)
+			assert(image != nil, "the symbol exists")
 		}
 	}
 

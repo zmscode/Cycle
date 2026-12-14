@@ -9,6 +9,7 @@ final class DropGuide {
 	private var panels: [NSPanel] = []
 
 	func show(target: SystemSettingsWindow) {
+		precondition(!target.frame.isEmpty, "the guide frames a window")
 		hide()
 		for screen in NSScreen.screens {
 			let panel = NSPanel(
@@ -33,10 +34,13 @@ final class DropGuide {
 			}
 			panels.append(panel)
 		}
+		assert(panels.count == NSScreen.screens.count, "every screen is dimmed")
+		assert(panels.allSatisfy(\.ignoresMouseEvents), "the drop lands on Settings beneath")
 	}
 
 	func hide() {
 		let old = panels
+		assert(old.allSatisfy(\.ignoresMouseEvents), "the guide never takes the drop")
 		panels = []
 		NSAnimationContext.runAnimationGroup({
 			$0.duration = 0.18

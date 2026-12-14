@@ -1,3 +1,4 @@
+// R5 exception: `makeBody` is this style's `body`; it describes a view and holds no logic.
 import SwiftUI
 
 /// Draws a button as a traffic-light dot: the label's icon only, shown when `showsGlyph`.

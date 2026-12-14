@@ -53,5 +53,7 @@ struct TilingConfig: Codable, Equatable {
 		rightClickUndo = container.value(.rightClickUndo, default: defaults.rightClickUndo)
 		rightClickMenu = container.value(.rightClickMenu, default: defaults.rightClickMenu)
 		showNotes = container.value(.showNotes, default: defaults.showNotes)
+		assert(gap.isFinite, "JSON has no infinite numbers")
+		assert(mainShare.isFinite, "JSON has no infinite numbers")
 	}
 }

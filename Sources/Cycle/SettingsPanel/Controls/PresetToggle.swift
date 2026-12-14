@@ -20,37 +20,11 @@ struct PresetToggle: View {
 	@State private var isHovered = false
 
 	private var isOn: Bool { shortcut != nil }
-	private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 8) }
 
 	var body: some View {
 		Button(action: toggle) {
-			VStack(spacing: 4) {
-				PresetThumbnail(preset: preset, mainShare: mainShare, isEnabled: isOn)
-					.frame(width: 46, height: 29)
-					.padding(4)
-					.background {
-						shape.fill(
-							isOn ? Theme.Colors.selection.opacity(0.35) : .white.opacity(0.05))
-					}
-					.overlay {
-						shape.strokeBorder(isOn ? Theme.Colors.selection : .white.opacity(0.12))
-					}
-					.overlay(alignment: .topTrailing) {
-						if let shortcut, !shortcut.isEmpty {
-							Text(shortcut)
-								.font(.system(size: 10, weight: .semibold).monospacedDigit())
-								.padding(.horizontal, 3)
-								.padding(.vertical, 1)
-								.background(.black.opacity(0.6), in: .capsule)
-								.padding(2)
-						}
-					}
-				Text(preset.title)
-					.font(.caption2)
-					.foregroundStyle(isOn ? .primary : .secondary)
-					.lineLimit(1)
-					.minimumScaleFactor(0.8)
-			}
+			PresetToggleFace(
+				preset: preset, mainShare: mainShare, shortcut: shortcut, isOn: isOn)
 		}
 		.buttonStyle(.plain)
 		.overlay(alignment: .topLeading) {
@@ -95,5 +69,44 @@ struct PresetToggle: View {
 
 	private func toggle() {
 		onToggle(preset)
+	}
+}
+
+/// A preset's picture with its shortcut badge, and its name.
+private struct PresetToggleFace: View {
+	let preset: TilingPreset
+	let mainShare: Double
+	let shortcut: String?
+	let isOn: Bool
+
+	private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 8) }
+
+	var body: some View {
+		VStack(spacing: 4) {
+			PresetThumbnail(preset: preset, mainShare: mainShare, isEnabled: isOn)
+				.frame(width: 46, height: 29)
+				.padding(4)
+				.background {
+					shape.fill(isOn ? Theme.Colors.selection.opacity(0.35) : .white.opacity(0.05))
+				}
+				.overlay {
+					shape.strokeBorder(isOn ? Theme.Colors.selection : .white.opacity(0.12))
+				}
+				.overlay(alignment: .topTrailing) {
+					if let shortcut, !shortcut.isEmpty {
+						Text(shortcut)
+							.font(.system(size: 10, weight: .semibold).monospacedDigit())
+							.padding(.horizontal, 3)
+							.padding(.vertical, 1)
+							.background(.black.opacity(0.6), in: .capsule)
+							.padding(2)
+					}
+				}
+			Text(preset.title)
+				.font(.caption2)
+				.foregroundStyle(isOn ? .primary : .secondary)
+				.lineLimit(1)
+				.minimumScaleFactor(0.8)
+		}
 	}
 }

@@ -50,14 +50,17 @@ struct PresetCanvasDivider: View {
 	}
 
 	private var drag: some Gesture {
-		DragGesture(minimumDistance: 1, coordinateSpace: .named(coordinateSpace))
+		assert(divider.position.isFinite, "a split has a position")
+		assert(!coordinateSpace.isEmpty, "the drag is measured in the canvas")
+		return DragGesture(minimumDistance: 1, coordinateSpace: .named(coordinateSpace))
 			.onChanged { value in
 				isDragging = true
 				let container = divider.container
 				let length = horizontal ? container.width : container.height
 				guard length > 0 else { return }
 				let offset =
-					horizontal ? value.location.x - container.minX : value.location.y - container.minY
+					horizontal
+					? value.location.x - container.minX : value.location.y - container.minY
 				var position = offset / length
 				let snapping = abs(position - 0.5) < 0.03
 				if snapping {

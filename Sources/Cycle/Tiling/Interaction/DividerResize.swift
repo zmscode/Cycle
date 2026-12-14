@@ -19,6 +19,8 @@ struct DividerResize {
 	) {
 		let board = TilingBoard.offscreen(on: screen, layout: layout)
 		guard let divider = board.geometry?.divider(splitID) else { return nil }
+		assert(!display.isEmpty, "a display has an ID")
+		assert(divider.splitID == splitID, "the divider is the split dragged")
 		self.display = display
 		self.screen = screen
 		self.board = board
@@ -30,6 +32,8 @@ struct DividerResize {
 		guard let layout = board.layout, let geometry = board.geometry else { return false }
 		let result = drag.update(pointer: pointer, geometry: geometry, metrics: board.metrics)
 		board.layout = layout.applying(result.updates)
+		assert(board.layout?.paneIDs == layout.paneIDs, "a divider drag moves no window")
+		assert(board.layout != nil, "the layout survives the drag")
 		return result.didSnap
 	}
 }

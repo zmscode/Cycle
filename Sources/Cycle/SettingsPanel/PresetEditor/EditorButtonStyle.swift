@@ -1,3 +1,4 @@
+// R5 exception: `makeBody` is this style's `body`; it describes a view and holds no logic.
 import SwiftUI
 
 /// The editor's capsule buttons: plain, prominent (Save) or destructive (Delete).
@@ -19,9 +20,7 @@ struct EditorButtonStyle: ButtonStyle {
 	}
 
 	private var background: AnyShapeStyle {
-		switch kind {
-		case .prominent: AnyShapeStyle(Theme.Colors.mark.gradient)
-		case .plain, .destructive: AnyShapeStyle(.white.opacity(0.08))
-		}
+		kind == .prominent
+			? AnyShapeStyle(Theme.Colors.mark.gradient) : AnyShapeStyle(.white.opacity(0.08))
 	}
 }

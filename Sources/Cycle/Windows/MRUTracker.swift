@@ -10,6 +10,7 @@ final class MRUTracker {
 	private var workspaceTokens: [NSObjectProtocol] = []
 
 	func start() {
+		assert(workspaceTokens.isEmpty, "the tracker starts once")
 		let center = NSWorkspace.shared.notificationCenter
 		workspaceTokens.append(
 			center.addObserver(
@@ -34,7 +35,8 @@ final class MRUTracker {
 			})
 		workspaceTokens.append(
 			center.addObserver(
-				forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+				forName: NSWorkspace.didTerminateApplicationNotification, object: nil,
+				queue: .main
 			) { [weak self] note in
 				guard
 					let app = note.userInfo?[NSWorkspace.applicationUserInfoKey]
@@ -42,19 +44,21 @@ final class MRUTracker {
 				else { return }
 				self?.unobserve(app.processIdentifier)
 			})
-		for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+		assert(workspaceTokens.count == 3, "activation, launch and quit are watched")
+		let apps = NSWorkspace.shared.runningApplications
+		for app in apps where app.activationPolicy == .regular {
 			observe(app)
 		}
 		// Seed with the current front-to-back order so the first session is sensible.
 		let now = Date.timeIntervalSinceReferenceDate
-		let info =
-			(CGWindowListCopyWindowInfo(
-				[.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]])
-			?? []
+		let list = CGWindowListCopyWindowInfo(
+			[.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+		let info = (list as? [[String: Any]]) ?? []
 		for (i, entry) in info.enumerated() {
 			guard let wid = entry[kCGWindowNumber as String] as? CGWindowID else { continue }
 			lastUse[wid] = now - Double(i) * 0.001 - 1
 		}
+		assert(lastUse.values.allSatisfy { $0 < now }, "seeded uses are older than any real one")
 	}
 
 	/// Counts the frontmost app's focused window as just used. A session starts from the
@@ -64,6 +68,7 @@ final class MRUTracker {
 		guard let app = NSWorkspace.shared.frontmostApplication,
 			app.processIdentifier != ProcessInfo.processInfo.processIdentifier
 		else { return }
+		assert(app.processIdentifier > 0, "the frontmost app is running")
 		touchFocusedWindow(of: app.processIdentifier)
 	}
 
@@ -73,7 +78,7 @@ final class MRUTracker {
 
 	/// MRU first; windows never seen fall back to window-server z-order.
 	func sort(_ windows: [SwitcherWindow], zOrder: [CGWindowID: Int]) -> [SwitcherWindow] {
-		windows.sorted { a, b in
+		let sorted = windows.sorted { a, b in
 			if a.isWindowless != b.isWindowless { return !a.isWindowless }
 			let ta = lastUse[a.id]
 			let tb = lastUse[b.id]
@@ -85,18 +90,25 @@ final class MRUTracker {
 				return (zOrder[a.id] ?? .max) < (zOrder[b.id] ?? .max)
 			}
 		}
+		assert(sorted.count == windows.count, "sorting keeps every window")
+		let tail = sorted.drop { !$0.isWindowless }
+		assert(tail.allSatisfy(\.isWindowless), "windowless apps come last")
+		return sorted
 	}
 
 	private func touchFocusedWindow(of pid: pid_t) {
+		precondition(pid > 0, "only a running app has a focused window")
 		let app = AXUIElementCreateApplication(pid)
 		AXUIElementSetMessagingTimeout(app, 0.1)
 		guard let window: AXUIElement = app.attribute(kAXFocusedWindowAttribute) else { return }
 		var wid: CGWindowID = 0
 		if _AXUIElementGetWindow(window, &wid) == .success, wid != 0 { touch(wid) }
+		assert(wid == 0 || lastUse[wid] != nil, "a focused window counts as used")
 	}
 
 	private func observe(_ app: NSRunningApplication) {
 		let pid = app.processIdentifier
+		assert(pid > 0, "only a running app is observed")
 		guard observers[pid] == nil, pid != ProcessInfo.processInfo.processIdentifier else {
 			return
 		}
@@ -120,6 +132,7 @@ final class MRUTracker {
 		}
 		CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
 		observers[pid] = observer
+		assert(observers.keys.allSatisfy { $0 != getpid() }, "Cycle never watches itself")
 	}
 
 	private func unobserve(_ pid: pid_t) {

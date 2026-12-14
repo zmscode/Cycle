@@ -46,6 +46,8 @@ struct TilingOverlayView: View {
 		else { return drag.pointer }
 		let size = DraggedWindowGhost.size(of: window, isOverTarget: true)
 		let gap = Theme.Tiling.ghostAsideGap
+		assert(gap >= 0, "the ghost sits beside the pointer, not under it")
+		assert(size.width > 0, "the ghost has a size")
 		return CGPoint(
 			x: drag.pointer.x + gap + size.width / 2, y: drag.pointer.y + gap + size.height / 2)
 	}

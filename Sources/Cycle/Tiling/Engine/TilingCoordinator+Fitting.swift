@@ -12,6 +12,7 @@ extension TilingCoordinator {
 	/// need more space than their slot gives; nil when nothing needs to change.
 	func fitted(_ board: TilingBoard, windows: [SwitcherWindow]) -> RiftLayout<CGWindowID>? {
 		guard !minimumSizes.isEmpty else { return nil }
+		assert(minimumSizes.values.allSatisfy { $0.width >= 0 }, "a minimum is never negative")
 		let byID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 		var needs: [CGWindowID: CGSize] = [:]
 		for id in board.frames.keys {
@@ -19,6 +20,7 @@ extension TilingCoordinator {
 			else { continue }
 			needs[id] = minimum
 		}
+		assert(needs.keys.allSatisfy { board.frames[$0] != nil }, "only tiled windows need room")
 		return making(room: needs, on: board)
 	}
 
@@ -33,6 +35,7 @@ extension TilingCoordinator {
 		let byID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 		var needs: [CGWindowID: CGSize] = [:]
 		var tooBig: Set<CGWindowID> = []
+		assert(Self.slack > 0, "a little rounding is allowed")
 		for (id, actual) in placed {
 			guard let target = targets[id] else { continue }
 			let over = CGSize(
@@ -55,15 +58,18 @@ extension TilingCoordinator {
 			}
 		}
 		unfit.formUnion(tooBig)
-		if let layout = making(room: needs, on: board), let screen = NSScreen.screen(uuid: display) {
+		assert(tooBig.isDisjoint(with: needs.keys), "a window is too big or given room, not both")
+		if let layout = making(room: needs, on: board),
+			let screen = NSScreen.screen(uuid: display)
+		{
 			store.save(layout, for: display, windows: windows)
 			let refitted = TilingBoard.offscreen(on: screen, layout: store.layout(for: display))
-			onLayoutChanged?(display, refitted.layout)
+			delegate?.layoutChanged(display, refitted.layout)
 			place(refitted, windows: windows, animated: false, display: display, retry: false)
 		} else {
 			unfit.formUnion(needs.keys)
 		}
-		onUnfitChanged?(unfit)
+		delegate?.unfitChanged(unfit)
 	}
 
 	/// The layout with each window in `needs` given at least that size (a zero side is no
@@ -73,6 +79,7 @@ extension TilingCoordinator {
 		-> RiftLayout<CGWindowID>?
 	{
 		guard var layout = board.layout, !needs.isEmpty else { return nil }
+		assert(board.tileArea.width > 0, "the board has room to share")
 		let original = layout
 		for (id, need) in needs.sorted(by: { $0.key < $1.key }) {
 			for axis in [RiftAxis.horizontal, .vertical] {
@@ -99,6 +106,7 @@ extension TilingCoordinator {
 					?? layout
 			}
 		}
+		assert(layout.paneIDs == original.paneIDs, "making room moves no window")
 		return layout == original ? nil : layout
 	}
 

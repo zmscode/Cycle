@@ -16,8 +16,12 @@ RemoteRequest.forwardIfRunning(CommandLine.arguments)
 	if let index = CommandLine.arguments.firstIndex(of: "--render-board"),
 		CommandLine.arguments.indices.contains(index + 1)
 	{
-		MainActor.assumeIsolated {
-			BoardRenderHarness.run(into: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+		let folder = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+		do {
+			try MainActor.assumeIsolated { try BoardRenderHarness.run(into: folder) }
+		} catch {
+			FileHandle.standardError.write(Data("render-board failed: \(error)\n".utf8))
+			exit(1)
 		}
 		exit(0)
 	}
@@ -34,9 +38,9 @@ MainActor.assumeIsolated {
 @MainActor
 enum Diagnostics {
 	static func dump() {
-		print(
-			"accessibility trusted: \(AXIsProcessTrusted())  screen capture: \(CGPreflightScreenCaptureAccess())"
-		)
+		let trusted = AXIsProcessTrusted()
+		let capture = CGPreflightScreenCaptureAccess()
+		print("accessibility trusted: \(trusted)  screen capture: \(capture)")
 		let mru = MRUTracker()
 		mru.start()
 		let start = Date()
@@ -53,13 +57,14 @@ enum Diagnostics {
 			if w.isOnOtherSpace { flags.append("other-space") }
 			if w.isWindowless { flags.append("windowless") }
 			if w.axElement != nil { flags.append("ax") }
-			print(
-				"  \(w.id)\t\(w.appName) — \(w.displayTitle.prefix(50))\t\(Int(w.bounds.width))x\(Int(w.bounds.height))\t[\(flags.joined(separator: ","))]"
-			)
+			let size = "\(Int(w.bounds.width))x\(Int(w.bounds.height))"
+			let title = w.displayTitle.prefix(50)
+			print("  \(w.id)\t\(w.appName) — \(title)\t\(size)\t[\(flags.joined(separator: ","))]")
 			if !w.isWindowless { print("      capture: \(ThumbnailCache.inspect(w.id))") }
 		}
 		let cache = ThumbnailCache()
 		let ids = windows.filter { !$0.isWindowless }.map(\.id)
+		assert(!ids.contains(kCGNullWindowID), "every window with a picture has an ID")
 		var captured = 0
 		let captureStart = Date()
 		cache.capture(ids, best: false, maxAge: 0) { _, _ in captured += 1 }
@@ -67,6 +72,7 @@ enum Diagnostics {
 		while captured < ids.count, Date() < deadline {
 			RunLoop.main.run(until: Date().addingTimeInterval(0.02))
 		}
+		assert(captured <= ids.count, "each window is captured at most once")
 		print(
 			String(
 				format: "captured %d/%d thumbnails in %.0f ms", captured, ids.count,

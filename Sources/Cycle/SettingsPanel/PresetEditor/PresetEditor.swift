@@ -32,7 +32,9 @@ struct PresetEditor: View {
 	}
 
 	private var header: some View {
-		HStack(spacing: 8) {
+		assert(draft.slotCount >= 1, "a preset has at least one slot")
+		assert(draft.slotCount <= PresetDraft.maximumSlots, "the count shows at most the limit")
+		return HStack(spacing: 8) {
 			Image(systemName: "square.grid.3x2.fill")
 				.foregroundStyle(Theme.Colors.mark)
 			TextField("Preset name", text: $draft.name)
@@ -54,17 +56,21 @@ struct PresetEditor: View {
 	}
 
 	private var startingPoints: some View {
-		VStack(alignment: .leading, spacing: 4) {
+		assert(!BuiltinPreset.allCases.isEmpty, "there are built-ins to start from")
+		assert(currentLayout.map { !$0.paneIDs.isEmpty } ?? true, "a tiled screen has panes")
+		let screen = currentLayout.map {
+			TilingPreset(id: "screen", title: "", shape: .custom($0))
+		}
+		return VStack(alignment: .leading, spacing: 4) {
 			Text("Start from")
 				.font(.caption2.weight(.semibold))
 				.foregroundStyle(.secondary)
 			ScrollView(.horizontal, showsIndicators: false) {
 				HStack(spacing: 8) {
-					if let currentLayout {
-						PresetStartChip(
-							title: "This Screen",
-							preset: TilingPreset(id: "screen", title: "", shape: .custom(currentLayout))
-						) { start(from: currentLayout) }
+					if let currentLayout, let screen {
+						PresetStartChip(title: "This Screen", preset: screen) {
+							start(from: currentLayout)
+						}
 					}
 					ForEach(BuiltinPreset.allCases) { preset in
 						PresetStartChip(title: preset.title, preset: .builtin(preset)) {
@@ -77,7 +83,9 @@ struct PresetEditor: View {
 	}
 
 	private var buttons: some View {
-		HStack(spacing: 6) {
+		assert(!draft.id.isEmpty, "Save needs the preset's ID")
+		assert(draft.isNew || draft.replacing == nil, "only a new copy replaces a built-in")
+		return HStack(spacing: 6) {
 			if !draft.isNew {
 				Button("Delete", role: .destructive, action: onDelete)
 					.buttonStyle(EditorButtonStyle(kind: .destructive))

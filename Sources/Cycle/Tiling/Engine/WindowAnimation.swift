@@ -10,7 +10,10 @@ struct WindowAnimation: Sendable {
 		guard Settings.tilingAnimates,
 			!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 		else { return nil }
-		return WindowAnimation(duration: Settings.tilingAnimationDuration)
+		let duration = Settings.tilingAnimationDuration
+		assert(duration >= 0, "an animation never runs backwards")
+		assert(duration.isFinite, "an animation ends")
+		return WindowAnimation(duration: duration)
 	}
 
 	/// Steps at about 60 a second, a few at least and not too many for slow apps.

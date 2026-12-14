@@ -27,10 +27,12 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 			menu.delegate = self
 			item.menu = menu
 			self.item = item
+			assert(menu.delegate === self, "the menu is built when it opens")
 		} else if let item {
 			NSStatusBar.system.removeStatusItem(item)
 			self.item = nil
 		}
+		assert((item != nil) == Settings.showMenuBarIcon, "the icon matches the setting")
 	}
 
 	/// Built fresh each time it opens, so the workspaces are current.
@@ -45,7 +47,8 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 		let workspaces = Settings.tilingWorkspaces
 		if !workspaces.isEmpty {
 			let item = NSMenuItem(title: "Apply Workspace", action: nil, keyEquivalent: "")
-			item.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
+			item.image = NSImage(
+				systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
 			let submenu = NSMenu()
 			for workspace in workspaces {
 				submenu.addItem(
@@ -65,5 +68,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 		let quit = ClosureMenuItem("Quit Cycle") { NSApp.terminate(nil) }
 		quit.keyEquivalent = "q"
 		menu.addItem(quit)
+		assert(menu.items.count >= 4, "settings, the config, a separator and quit")
+		assert(menu.items.last === quit, "Quit is last")
 	}
 }

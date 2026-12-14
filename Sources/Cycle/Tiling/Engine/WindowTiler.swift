@@ -18,6 +18,8 @@ final class WindowTiler: @unchecked Sendable {
 		animation: WindowAnimation? = nil,
 		completion: @escaping @MainActor ([CGWindowID: CGRect]) -> Void
 	) {
+		assert(Set(placements.map(\.window.id)).count == placements.count, "a window goes once")
+		assert(placements.allSatisfy { $0.frame.width > 0 }, "every target has a size")
 		queue.async {
 			let moves = placements.compactMap { Move(window: $0.window, target: $0.frame) }
 			if let animation, !moves.isEmpty { Self.animate(moves, animation) }
@@ -35,7 +37,9 @@ final class WindowTiler: @unchecked Sendable {
 	}
 
 	private static func animate(_ moves: [Move], _ animation: WindowAnimation) {
+		precondition(animation.steps > 0, "an animation has steps")
 		let interval = animation.duration / Double(animation.steps)
+		assert(interval >= 0, "steps are never negative")
 		var moving = moves.filter { $0.start != nil && $0.start != $0.target }
 		for step in 1..<animation.steps {
 			let began = Date()
@@ -64,6 +68,8 @@ private final class Move {
 
 	init?(window: SwitcherWindow, target: CGRect) {
 		guard let element = window.axElement else { return nil }
+		assert(!window.isWindowless, "only real windows move")
+		assert(target.width > 0, "a window is sent to a frame with a size")
 		AXUIElementSetMessagingTimeout(element, 0.25)
 		// A full-screen window has its own Space; leave it there.
 		if element.attribute("AXFullScreen") ?? false { return nil }
@@ -93,12 +99,15 @@ private final class Move {
 
 	func frame(at progress: Double) -> CGRect {
 		guard let start else { return target }
+		assert((0...1).contains(progress), "progress runs from start to target")
 		let p = CGFloat(progress)
-		return CGRect(
+		let frame = CGRect(
 			x: start.minX + (target.minX - start.minX) * p,
 			y: start.minY + (target.minY - start.minY) * p,
 			width: start.width + (target.width - start.width) * p,
 			height: start.height + (target.height - start.height) * p)
+		assert(frame.width >= min(start.width, target.width) - 1, "the width stays between ends")
+		return frame
 	}
 
 	func set(_ frame: CGRect) {
@@ -114,9 +123,11 @@ private final class Move {
 					app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
 			}
 		}
+		assert(!Thread.isMainThread, "moves run on the tiler's queue")
 		Self.set(element, size: target.size)
 		Self.set(element, position: target.origin)
 		Self.set(element, size: target.size)
+		assert(target.width > 0, "the target has a size")
 		guard let origin = element.pointAttribute(kAXPositionAttribute),
 			let size = element.sizeAttribute(kAXSizeAttribute)
 		else { return target }

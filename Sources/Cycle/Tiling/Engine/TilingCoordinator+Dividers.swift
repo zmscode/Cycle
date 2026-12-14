@@ -11,14 +11,8 @@ extension TilingCoordinator {
 	private static let minimumGripThickness: CGFloat = 14
 
 	func setUpDividers() {
-		screenDividers.onBegin = { [weak self] item, pointer in
-			self?.beginResize(display: item.display, splitID: item.splitID, pointer: pointer)
-		}
-		screenDividers.onMove = { [weak self] pointer in self?.moveResize(to: pointer) }
-		screenDividers.onEnd = { [weak self] in self?.endResize() }
-		screenDividers.onReset = { [weak self] item in
-			self?.resetDivider(display: item.display, splitID: item.splitID)
-		}
+		assert(screenDividers.delegate == nil, "the grips are wired once")
+		screenDividers.delegate = self
 		let center = NSWorkspace.shared.notificationCenter
 		for name in [
 			NSWorkspace.didActivateApplicationNotification,
@@ -36,6 +30,7 @@ extension TilingCoordinator {
 		) { [weak self] _ in
 			MainActor.assumeIsolated { self?.refreshDividersSoon() }
 		}
+		assert(screenDividers.delegate === self, "grip drags resize the windows")
 	}
 
 	/// Redraws every grip shortly (several changes in a row redraw once).
@@ -48,20 +43,23 @@ extension TilingCoordinator {
 	private func refreshDividers() {
 		guard resize == nil else { return }
 		guard Settings.tilingShowsDividers else { return screenDividers.hideAll() }
+		assert(Thread.isMainThread, "grips are AppKit windows")
 		let order = Self.onScreenOrder()
 		var items: [DividerHandleItem] = []
 		for display in store.remembered.keys {
 			items += dividerItems(for: display, layout: store.layout(for: display), order: order)
 		}
+		assert(Set(items.map(\.splitID)).count == items.count, "one grip per split")
 		screenDividers.show(items)
 	}
 
 	/// Moves `display`'s grips to `layout` (mid-drag).
 	func showDividers(for display: String, layout: RiftLayout<CGWindowID>?) {
 		guard Settings.tilingShowsDividers else { return }
-		screenDividers.show(
-			dividerItems(for: display, layout: layout, order: Self.onScreenOrder()),
-			replacing: display)
+		assert(resize != nil, "grips follow the layout only mid-drag")
+		let items = dividerItems(for: display, layout: layout, order: Self.onScreenOrder())
+		assert(items.allSatisfy { $0.display == display }, "only this display's grips move")
+		screenDividers.show(items, replacing: display)
 	}
 
 	private func dividerItems(
@@ -73,6 +71,8 @@ extension TilingCoordinator {
 		guard let front = order.first(where: tiled.contains) else { return [] }
 		let board = TilingBoard.offscreen(on: screen, layout: layout)
 		let height = NSScreen.screens.first?.frame.height ?? 0
+		assert(height > 0, "there's a main screen to measure from")
+		assert(tiled.contains(front), "grips sit above a window of this layout")
 		return (board.geometry?.dividers ?? []).map { divider in
 			let rect = divider.hitRect(thickness: Self.minimumGripThickness)
 			return DividerHandleItem(
@@ -85,13 +85,29 @@ extension TilingCoordinator {
 
 	/// On-screen windows, front to back.
 	private static func onScreenOrder() -> [CGWindowID] {
-		let info =
-			CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-			as? [[String: Any]] ?? []
-		return info.compactMap { entry in
+		let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+		let info = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+		let order = info.compactMap { entry -> CGWindowID? in
 			guard (entry[kCGWindowLayer as String] as? Int) == 0 else { return nil }
 			return entry[kCGWindowNumber as String] as? CGWindowID
 		}
+		assert(order.count <= info.count, "at most one ID per window")
+		assert(!order.contains(kCGNullWindowID), "every window has an ID")
+		return order
+	}
+}
+
+extension TilingCoordinator: DividerHandlesDelegate {
+	func dividerBegan(_ item: DividerHandleItem, at pointer: CGPoint) {
+		beginResize(display: item.display, splitID: item.splitID, pointer: pointer)
+	}
+
+	func dividerMoved(to pointer: CGPoint) { moveResize(to: pointer) }
+
+	func dividerEnded() { endResize() }
+
+	func dividerReset(_ item: DividerHandleItem) {
+		resetDivider(display: item.display, splitID: item.splitID)
 	}
 }
 

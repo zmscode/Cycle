@@ -51,35 +51,44 @@ struct TilingPreset: Identifiable, Hashable {
 	/// The slot tree. `mainShare` is the main window's share of the width in Main + Stack
 	/// and Centre.
 	func layout(mainShare: Double) -> RiftLayout<Int> {
-		switch shape {
-		case .builtin(let preset): preset.layout(mainShare: mainShare)
-		case .custom(let layout): layout
-		}
+		assert((0...1).contains(mainShare), "the main window's share is a fraction")
+		let layout: RiftLayout<Int> =
+			switch shape {
+			case .builtin(let preset): preset.layout(mainShare: mainShare)
+			case .custom(let layout): layout
+			}
+		assert(!layout.paneIDs.isEmpty, "a preset has at least one slot")
+		return layout
 	}
 
 	/// Slots left to right, then top to bottom: the order marked windows fill them in.
 	func readingOrder(mainShare: Double) -> [Int] {
-		layout(mainShare: mainShare).geometry(
+		let slots = layout(mainShare: mainShare)
+		let order = slots.geometry(
 			in: CGRect(x: 0, y: 0, width: 1600, height: 1000),
 			metrics: RiftMetrics(dividerThickness: 0, minimumPaneSize: .zero)
 		).paneFrames.sorted { a, b in
 			abs(a.value.minY - b.value.minY) > 1
 				? a.value.minY < b.value.minY : a.value.minX < b.value.minX
 		}.map(\.key)
+		assert(order.count == slots.paneIDs.count, "every slot has a place in the order")
+		assert(Set(order).count == order.count, "each slot comes once")
+		return order
 	}
 
 	/// Slots in the order windows fill them: the main one first. A custom preset's go
 	/// largest first, then top to bottom and left to right.
 	func slotOrder(mainShare: Double) -> [Int] {
+		let order: [Int]
 		switch shape {
 		case .builtin(let preset):
-			return preset.slotOrder(mainShare: mainShare)
+			order = preset.slotOrder(mainShare: mainShare)
 		case .custom(let layout):
 			let frames = layout.geometry(
 				in: CGRect(x: 0, y: 0, width: 1600, height: 1000),
 				metrics: RiftMetrics(dividerThickness: 0, minimumPaneSize: .zero)
 			).paneFrames
-			return frames.sorted { a, b in
+			order = frames.sorted { a, b in
 				let areaA = (a.value.width * a.value.height).rounded()
 				let areaB = (b.value.width * b.value.height).rounded()
 				if areaA != areaB { return areaA > areaB }
@@ -87,5 +96,8 @@ struct TilingPreset: Identifiable, Hashable {
 				return a.value.minX < b.value.minX
 			}.map(\.key)
 		}
+		assert(order.count == layout(mainShare: mainShare).paneIDs.count, "every slot is filled")
+		assert(Set(order).count == order.count, "each slot comes once")
+		return order
 	}
 }

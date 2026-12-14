@@ -5,27 +5,20 @@ import CoreGraphics
 enum InitializerModifier: String, CaseIterable {
 	case command, option, control
 
-	var flag: CGEventFlags {
-		switch self {
-		case .command: .maskCommand
-		case .option: .maskAlternate
-		case .control: .maskControl
-		}
-	}
+	var flag: CGEventFlags { traits.flag }
+	/// "Command", "Option" or "Control".
+	var name: String { rawValue.capitalized }
+	var symbol: String { traits.symbol }
 
-	var name: String {
-		switch self {
-		case .command: "Command"
-		case .option: "Option"
-		case .control: "Control"
-		}
-	}
-
-	var symbol: String {
-		switch self {
-		case .command: "⌘"
-		case .option: "⌥"
-		case .control: "⌃"
-		}
+	private var traits: (flag: CGEventFlags, symbol: String) {
+		let traits: (flag: CGEventFlags, symbol: String) =
+			switch self {
+			case .command: (.maskCommand, "⌘")
+			case .option: (.maskAlternate, "⌥")
+			case .control: (.maskControl, "⌃")
+			}
+		assert(traits.symbol.count == 1, "a symbol is one character")
+		assert(!traits.flag.contains(.maskShift), "Shift reverses the switcher; it can't open it")
+		return traits
 	}
 }

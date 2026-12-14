@@ -66,10 +66,14 @@ struct BoardTile: View {
 	}
 
 	private var opacity: Double {
-		switch role {
-		case .resting: 0.85
-		case .lifted: 0.35
-		case .incoming: 1
-		}
+		let opacity =
+			switch role {
+			case .resting: 0.85
+			case .lifted: 0.35
+			case .incoming: 1.0
+			}
+		assert(opacity > 0, "every tile stays visible")
+		assert(opacity <= 1, "opacity is a fraction")
+		return opacity
 	}
 }

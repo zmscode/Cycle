@@ -8,15 +8,19 @@ enum BuiltinPreset: String, CaseIterable, Identifiable {
 	var id: String { rawValue }
 
 	var title: String {
-		switch self {
-		case .halves: "Halves"
-		case .thirds: "Thirds"
-		case .quarters: "Quarters"
-		case .mainStack: "Main + Stack"
-		case .centre: "Centre"
-		case .rows: "Rows"
-		case .full: "Full"
-		}
+		let title =
+			switch self {
+			case .halves: "Halves"
+			case .thirds: "Thirds"
+			case .quarters: "Quarters"
+			case .mainStack: "Main + Stack"
+			case .centre: "Centre"
+			case .rows: "Rows"
+			case .full: "Full"
+			}
+		assert(!title.isEmpty, "every preset is named on the board")
+		assert(title.first?.isUppercase ?? false, "titles are capitalised")
+		return title
 	}
 
 	/// Shown when settings has never been changed.
@@ -26,30 +30,33 @@ enum BuiltinPreset: String, CaseIterable, Identifiable {
 	/// and Centre.
 	func layout(mainShare: Double) -> RiftLayout<Int> {
 		let main = min(max(mainShare, 0.3), 0.8)
-		switch self {
-		case .full:
-			return .pane(0)
-		case .halves:
-			return Self.split(.horizontal, 0.5, .pane(0), .pane(1))
-		case .rows:
-			return Self.split(.vertical, 0.5, .pane(0), .pane(1))
-		case .thirds:
-			return Self.split(
-				.horizontal, 1.0 / 3, .pane(0), Self.split(.horizontal, 0.5, .pane(1), .pane(2)))
-		case .quarters:
-			return Self.split(
-				.vertical, 0.5,
-				Self.split(.horizontal, 0.5, .pane(0), .pane(1)),
-				Self.split(.horizontal, 0.5, .pane(2), .pane(3)))
-		case .mainStack:
-			return Self.split(
-				.horizontal, main, .pane(0), Self.split(.vertical, 0.5, .pane(1), .pane(2)))
-		case .centre:
-			let side = (1 - main) / 2
-			return Self.split(
-				.horizontal, side, .pane(0),
-				Self.split(.horizontal, main / (main + side), .pane(1), .pane(2)))
-		}
+		let side = (1 - main) / 2
+		let layout =
+			switch self {
+			case .full: RiftLayout<Int>.pane(0)
+			case .halves: Self.split(.horizontal, 0.5, .pane(0), .pane(1))
+			case .rows: Self.split(.vertical, 0.5, .pane(0), .pane(1))
+			case .thirds:
+				Self.split(
+					.horizontal, 1.0 / 3, .pane(0),
+					Self.split(.horizontal, 0.5, .pane(1), .pane(2)))
+			case .quarters:
+				Self.split(
+					.vertical, 0.5,
+					Self.split(.horizontal, 0.5, .pane(0), .pane(1)),
+					Self.split(.horizontal, 0.5, .pane(2), .pane(3)))
+			case .mainStack:
+				Self.split(
+					.horizontal, main, .pane(0), Self.split(.vertical, 0.5, .pane(1), .pane(2)))
+			case .centre:
+				Self.split(
+					.horizontal, side, .pane(0),
+					Self.split(.horizontal, main / (main + side), .pane(1), .pane(2)))
+			}
+		let numbered = Array(0..<layout.paneIDs.count)
+		assert(layout.paneIDs == numbered, "slots are numbered 0, 1, 2… in order")
+		assert((0.3...0.8).contains(main), "the main window takes 30–80% of the width")
+		return layout
 	}
 
 	/// Slots in the order existing windows fill them: the main one first.

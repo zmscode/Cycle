@@ -19,6 +19,8 @@ final class BoardTilePanel: NSPanel {
 		// The board's level; the board's divider grips sit one above.
 		level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
 		contentView = tiles
+		assert(!hidesOnDeactivate, "the board stays while another app is active")
+		assert(level > .popUpMenu, "the hit layer sits over the switcher")
 	}
 
 	override var canBecomeKey: Bool { false }

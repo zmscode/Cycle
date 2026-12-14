@@ -26,6 +26,8 @@ final class DividerHandlePanel: NSPanel {
 			level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 2)
 		}
 		contentView = handle
+		assert(!hidesOnDeactivate, "grips stay while another app is active")
+		assert(contentView === handle, "the panel shows its grip")
 	}
 
 	override var canBecomeKey: Bool { false }

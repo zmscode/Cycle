@@ -43,8 +43,6 @@ struct WindowGroupsView: View {
 	/// hovering is already in view, so the list doesn't jump under the pointer.
 	private func scroll(_ proxy: ScrollViewProxy, to id: CGWindowID?) {
 		guard metrics.scrolls, let id else { return }
-		withAnimation(reduceMotion ? nil : Theme.Motion.selection) {
-			proxy.scrollTo(id)
-		}
+		withAnimation(reduceMotion ? nil : Theme.Motion.selection) { proxy.scrollTo(id) }
 	}
 }

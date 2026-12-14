@@ -41,7 +41,7 @@ struct WindowCard: View {
 		}
 		.animation(reduceMotion ? nil : Theme.Motion.fade, value: isHovering)
 		.contentShape(plate)
-		.onHover(perform: hoverChanged)
+		.onHover(perform: hoverChanged(isInside:))
 		// A Button can't hold the control buttons inside it, so the card takes the tap
 		// itself and declares the button trait for VoiceOver.
 		.onTapGesture(perform: select)
@@ -54,7 +54,9 @@ struct WindowCard: View {
 
 	/// The header row (controls, icon, title) over the window's preview.
 	private var previewCard: some View {
-		VStack(spacing: Theme.Card.labelGap) {
+		assert(thumbSize.width <= slot.width + 1, "the preview fits the slot it's centred in")
+		assert(slot.width <= cardSize.width, "the slot is inside the card")
+		return VStack(spacing: Theme.Card.labelGap) {
 			WindowCardHeader(
 				window: window, isActive: isSelected || isHovering, isSelected: isSelected,
 				onAction: perform
@@ -70,7 +72,7 @@ struct WindowCard: View {
 		controller.perform(action, on: window.id)
 	}
 
-	private func hoverChanged(_ inside: Bool) {
+	private func hoverChanged(isInside inside: Bool) {
 		isHovering = inside
 		if inside { controller.hover(window.id) } else { controller.hoverEnded(window.id) }
 	}

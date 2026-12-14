@@ -10,9 +10,11 @@ extension SwitcherController {
 		guard isActive, state.drag == nil, let menu = menu(for: id, onBoard: onBoard) else {
 			return
 		}
+		assert(!isShowingMenu, "one menu at a time")
 		isShowingMenu = true
 		NSMenu.popUpContextMenu(menu, with: event, for: view)
 		isShowingMenu = false
+		assert(!isShowingMenu, "the session can end once the menu closes")
 		releaseIfModifierUp()
 	}
 
@@ -20,6 +22,7 @@ extension SwitcherController {
 		guard let window = state.recentOrder.first(where: { $0.id == id }) else { return nil }
 		let menu = NSMenu()
 		menu.autoenablesItems = false
+		assert(window.id == id, "the menu is for the window clicked")
 		let tileable = WindowTiler.canTile(window)
 		let tiled = tiling.store.display(of: id) != nil
 
@@ -71,6 +74,7 @@ extension SwitcherController {
 					self?.perform(.quit, on: id)
 				})
 		}
+		assert(menu.items.first?.isSeparatorItem != true, "the menu never opens on a separator")
 		return menu.items.isEmpty ? nil : menu
 	}
 
@@ -86,17 +90,21 @@ extension SwitcherController {
 		}
 		item.submenu = submenu
 		item.isEnabled = !submenu.items.isEmpty
+		assert(submenu.items.count == Settings.tilingPresets.count, "one item per preset")
+		assert(item.submenu === submenu, "the presets open from the item")
 		return item
 	}
 
 	/// "Move to Display ▸", one item per other display, with two or more displays.
 	private func moveToDisplayItem(for id: CGWindowID) -> NSMenuItem? {
-		let current = tiling.store.display(of: id)
+		let current =
+			tiling.store.display(of: id)
 			?? state.recentOrder.first { $0.id == id }.flatMap { window in
 				NSScreen.screens.first { $0.frame.intersects(Self.appKitFrame(window.bounds)) }
 			}?.displayUUID
 		let others = NSScreen.screens.filter { $0.displayUUID != nil && $0.displayUUID != current }
 		guard NSScreen.screens.count > 1, !others.isEmpty else { return nil }
+		assert(others.count < NSScreen.screens.count || current == nil, "not to its own display")
 		let item = NSMenuItem(title: "Move to Display", action: nil, keyEquivalent: "")
 		item.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: nil)
 		let submenu = NSMenu()
@@ -107,6 +115,7 @@ extension SwitcherController {
 				})
 		}
 		item.submenu = submenu
+		assert(submenu.items.count == others.count, "one item per other display")
 		return item
 	}
 
@@ -114,7 +123,7 @@ extension SwitcherController {
 	func tile(_ id: CGWindowID, with preset: TilingPreset) {
 		let ids =
 			state.markedIDs.contains(id) ? state.markedIDs.filter(canTile) : [id]
-		tile(ids, with: preset)
+		tileAll(ids, with: preset)
 	}
 
 	/// Moves `id` into `screen`'s layout: filling the screen if nothing's tiled there,
@@ -127,6 +136,8 @@ extension SwitcherController {
 		}
 		guard let layout = board.dropping([id], on: others.isEmpty ? .fill : .edge(.right))
 		else { return }
+		assert(layout.contains(id), "the window is in its new layout")
+		assert(screen.displayUUID != nil, "the display can be laid out")
 		tiling.apply(
 			layout, on: board, screen: screen, windows: state.recentOrder,
 			label: "Move to \(screen.localizedName)")

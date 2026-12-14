@@ -75,6 +75,8 @@ struct WorkspaceRow: View {
 	private var summary: String {
 		let windows = workspace.windows.count
 		let displays = workspace.displays.count
+		assert(displays >= 1, "a workspace is saved from at least one tiled display")
+		assert(!workspace.name.isEmpty, "a workspace has a name")
 		let windowText = windows == 1 ? "1 window" : "\(windows) windows"
 		return displays > 1 ? "\(windowText) · \(displays) displays" : windowText
 	}

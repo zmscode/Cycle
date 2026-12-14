@@ -2,7 +2,13 @@ import AppKit
 
 /// The settings panel beside the switcher (opened by the gear), and redrawing when a
 /// setting changes.
-extension SwitcherController {
+extension SwitcherController: MenuSettingsObserver, SettingsPanelHost {
+	func captureWorkspace(named name: String) -> Workspace? {
+		tiling.captureWorkspace(named: name)
+	}
+
+	func applyWorkspaceFromSettings(_ workspace: Workspace) -> Int { tiling.apply(workspace) }
+
 	/// Opens or closes the settings panel beside the switcher. While open it holds the session,
 	/// so the modifier can be let go to use it.
 	func toggleSettings() {
@@ -15,6 +21,8 @@ extension SwitcherController {
 		// The board's tiles mustn't take clicks meant for settings.
 		hideBoardTiles()
 		settingsPanel.show(topLeft: settingsAnchor(in: frame))
+		assert(sessionMode == .onConfirmation, "settings hold the session open")
+		assert(!switchesOnRelease, "letting go of the modifier doesn't switch")
 	}
 
 	/// Closes settings; the switcher stays open (Escape again to close it).
@@ -33,10 +41,12 @@ extension SwitcherController {
 		let visible = screen.visibleFrame.insetBy(dx: gap, dy: gap)
 		let size = settingsPanel.prepare(maxHeight: visible.height)
 		let height = min(size.height, visible.height)
+		assert(height >= 0, "a panel's height is never negative")
 		var x = (panel.gearFrame?.minX ?? frame.minX) - gap - size.width
 		if x < visible.minX { x = min(frame.maxX + gap, visible.maxX - size.width) }
 		// Centred on the switcher, kept on screen.
 		let top = min(max(frame.midY + height / 2, visible.minY + height), visible.maxY)
+		assert(top <= visible.maxY, "the panel's top stays on screen")
 		return CGPoint(x: x, y: top)
 	}
 
@@ -58,6 +68,8 @@ extension SwitcherController {
 		let selected = state.selectedID
 		setQuery(state.searchQuery)
 		state.selectedID = selected
+		assert(state.allWindows.count == recent.count, "regrouping keeps every window")
+		assert(phase == .active, "the session is still shown")
 		panel.relayout()
 		if state.board != nil { showBoard() }
 		if state.isShowingSettings, let frame = panel.frame {

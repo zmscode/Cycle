@@ -19,7 +19,10 @@ enum WindowEnumerator {
 	@MainActor
 	static func snapshot(order: MRUTracker, includeWindowless: Bool) -> [SwitcherWindow] {
 		let snapshot = collect(includeWindowless: includeWindowless)
-		return order.sort(snapshot.windows, zOrder: snapshot.zOrder)
+		let sorted = order.sort(snapshot.windows, zOrder: snapshot.zOrder)
+		assert(sorted.count == snapshot.windows.count, "sorting keeps every window")
+		assert(sorted.first?.id == nil || !snapshot.windows.isEmpty, "sorting invents nothing")
+		return sorted
 	}
 
 	/// Reads the window server and each app's AX windows. Takes tens of milliseconds, or
@@ -31,45 +34,70 @@ enum WindowEnumerator {
 		}
 		let appsByPID = Dictionary(
 			apps.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { a, _ in a })
-
 		// 1. Window-server view, front to back.
-		let info =
-			(CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
-				as? [[String: Any]]) ?? []
-		var zOrder: [CGWindowID: Int] = [:]
-		var cgInfo: [CGWindowID: [String: Any]] = [:]
-		for (index, entry) in info.enumerated() {
-			guard let wid = entry[kCGWindowNumber as String] as? CGWindowID,
-				let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
-				let pid = entry[kCGWindowOwnerPID as String] as? pid_t, appsByPID[pid] != nil
-			else { continue }
-			zOrder[wid] = index
-			cgInfo[wid] = entry
-		}
-
+		let server = serverWindows(of: appsByPID)
 		// 2. AX windows per app, concurrently with a short messaging timeout so one hung app
 		// can't stall the switcher.
-		let axResults = AXWindows.collect(pids: apps.map(\.processIdentifier))
-
+		let axResults = AXWindows.collect(pids: Array(appsByPID.keys))
 		// 3. Which window ids sit on the currently visible Spaces.
-		let visibleSpaceWindowIDs = Set(
-			((CGWindowListCopyWindowInfo(
-				[.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]])
-				?? [])
-				.compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
-		)
+		let visible = Set(
+			windowInfo([.optionOnScreenOnly, .excludeDesktopElements])
+				.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+		var windows = currentSpaceWindows(
+			axResults, apps: appsByPID, server: server.entries, visible: visible)
+		windows += otherSpaceWindows(
+			apps: appsByPID, server: server.entries,
+			skipping: Set(windows.map(\.id)).union(visible))
+		if includeWindowless {
+			let withWindows = Set(windows.map(\.pid))
+			windows += apps.filter { !withWindows.contains($0.processIdentifier) }
+				.map(windowless)
+		}
+		assert(Set(windows.map(\.id)).count == windows.count, "each window is listed once")
+		assert(windows.allSatisfy { $0.pid != ownPID }, "Cycle never lists itself")
+		return Snapshot(windows: windows, zOrder: server.zOrder)
+	}
 
+	private static func windowInfo(_ options: CGWindowListOption) -> [[String: Any]] {
+		let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID)
+		return (list as? [[String: Any]]) ?? []
+	}
+
+	/// Normal-layer windows of `apps`, front to back: their z-order and window-server entries.
+	private static func serverWindows(of apps: [pid_t: NSRunningApplication])
+		-> (zOrder: [CGWindowID: Int], entries: [CGWindowID: [String: Any]])
+	{
+		var zOrder: [CGWindowID: Int] = [:]
+		var entries: [CGWindowID: [String: Any]] = [:]
+		for (index, entry) in windowInfo([.optionAll, .excludeDesktopElements]).enumerated() {
+			guard let wid = entry[kCGWindowNumber as String] as? CGWindowID,
+				let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
+				let pid = entry[kCGWindowOwnerPID as String] as? pid_t, apps[pid] != nil
+			else { continue }
+			zOrder[wid] = index
+			entries[wid] = entry
+		}
+		assert(zOrder.count == entries.count, "every entry has a place in the order")
+		assert(Set(zOrder.values).count == zOrder.count, "no two windows share a place")
+		return (zOrder, entries)
+	}
+
+	/// The windows AX sees: every window on the current Space, minimized ones included.
+	private static func currentSpaceWindows(
+		_ axResults: [pid_t: [AXWindows.Entry]], apps: [pid_t: NSRunningApplication],
+		server: [CGWindowID: [String: Any]], visible: Set<CGWindowID>
+	) -> [SwitcherWindow] {
 		var windows: [SwitcherWindow] = []
 		var seen = Set<CGWindowID>()
-
 		for (pid, axWindows) in axResults {
-			guard let app = appsByPID[pid] else { continue }
+			guard let app = apps[pid] else { continue }
 			for ax in axWindows {
 				guard !seen.contains(ax.id) else { continue }
-				let cg = cgInfo[ax.id]
+				let cg = server[ax.id]
 				let bounds = cg.flatMap(Self.bounds) ?? ax.frame
 				guard bounds.width >= 40, bounds.height >= 40 else { continue }
 				seen.insert(ax.id)
+				let isElsewhere = !ax.isMinimized && !app.isHidden && !visible.contains(ax.id)
 				windows.append(
 					SwitcherWindow(
 						id: ax.id, pid: pid,
@@ -80,31 +108,37 @@ enum WindowEnumerator {
 						axElement: ax.element,
 						isMinimized: ax.isMinimized,
 						isAppHidden: app.isHidden,
-						isOnOtherSpace: !ax.isMinimized && !app.isHidden
-							&& !visibleSpaceWindowIDs.contains(ax.id),
+						isOnOtherSpace: isElsewhere,
 						isWindowless: false,
 						isDialog: ax.isDialog
 					))
 			}
 		}
+		assert(seen.count == windows.count, "each window is listed once")
+		assert(windows.allSatisfy { $0.axElement != nil }, "AX windows keep their element")
+		return windows
+	}
 
-		// Windows on other Spaces aren't in AXWindows (AX only sees the current Space). The
-		// window server still lists them; keep those that sit in a real user Space.
-		let otherSpaceCandidates = cgInfo.keys.filter {
-			!seen.contains($0) && !visibleSpaceWindowIDs.contains($0)
-		}
-		let spaced = Self.windowsInSomeSpace(Array(otherSpaceCandidates))
-		for wid in otherSpaceCandidates where spaced.contains(wid) {
-			guard let entry = cgInfo[wid],
+	/// Windows on other Spaces aren't in AXWindows (AX only sees the current Space). The
+	/// window server still lists them; keep those that sit in a real user Space.
+	private static func otherSpaceWindows(
+		apps: [pid_t: NSRunningApplication], server: [CGWindowID: [String: Any]],
+		skipping listed: Set<CGWindowID>
+	) -> [SwitcherWindow] {
+		let candidates = server.keys.filter { !listed.contains($0) }
+		let spaced = Self.windowsInSomeSpace(Array(candidates))
+		var windows: [SwitcherWindow] = []
+		for wid in candidates where spaced.contains(wid) {
+			guard let entry = server[wid],
 				let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
-				let app = appsByPID[pid],
+				let app = apps[pid],
 				let bounds = Self.bounds(entry), bounds.width >= 100, bounds.height >= 100,
 				(entry[kCGWindowAlpha as String] as? Double ?? 1) > 0
 			else { continue }
 			let title = entry[kCGWindowName as String] as? String ?? ""
-			// Untitled off-space windows are mostly helper surfaces; titles need Screen Recording.
+			// Untitled off-space windows are mostly helper surfaces; titles need Screen
+			// Recording.
 			guard !title.isEmpty else { continue }
-			seen.insert(wid)
 			windows.append(
 				SwitcherWindow(
 					id: wid, pid: pid, appName: app.localizedName ?? "",
@@ -113,24 +147,22 @@ enum WindowEnumerator {
 					isAppHidden: app.isHidden, isOnOtherSpace: true, isWindowless: false
 				))
 		}
+		assert(windows.count <= candidates.count, "only candidates are kept")
+		assert(windows.allSatisfy { !listed.contains($0.id) }, "no window is listed twice")
+		return windows
+	}
 
-		if includeWindowless {
-			let withWindows = Set(windows.map(\.pid))
-			for app in apps where !withWindows.contains(app.processIdentifier) {
-				windows.append(
-					SwitcherWindow(
-						id: CGWindowID(
-							UInt32.max - UInt32(truncatingIfNeeded: app.processIdentifier)),
-						pid: app.processIdentifier, appName: app.localizedName ?? "",
-						bundleID: app.bundleIdentifier,
-						title: "", bounds: .zero, axElement: nil, isMinimized: false,
-						isAppHidden: app.isHidden,
-						isOnOtherSpace: false, isWindowless: true
-					))
-			}
-		}
-
-		return Snapshot(windows: windows, zOrder: zOrder)
+	/// A card for an app with no windows, under an ID no real window uses.
+	private static func windowless(_ app: NSRunningApplication) -> SwitcherWindow {
+		let pid = app.processIdentifier
+		assert(pid > 0, "a running app has a process")
+		let id = CGWindowID(UInt32.max - UInt32(truncatingIfNeeded: pid))
+		assert(id != kCGNullWindowID, "the ID counts down from the top, away from 0")
+		return SwitcherWindow(
+			id: id, pid: pid, appName: app.localizedName ?? "",
+			bundleID: app.bundleIdentifier,
+			title: "", bounds: .zero, axElement: nil, isMinimized: false,
+			isAppHidden: app.isHidden, isOnOtherSpace: false, isWindowless: true)
 	}
 
 	private static func bounds(_ entry: [String: Any]) -> CGRect? {
@@ -141,6 +173,7 @@ enum WindowEnumerator {
 	private static func windowsInSomeSpace(_ ids: [CGWindowID]) -> Set<CGWindowID> {
 		var result = Set<CGWindowID>()
 		let cid = CGSMainConnectionID()
+		assert(cid != 0, "Cycle has a window-server connection")
 		for wid in ids {
 			let list = [NSNumber(value: wid)] as CFArray
 			guard
@@ -150,6 +183,7 @@ enum WindowEnumerator {
 			else { continue }
 			result.insert(wid)
 		}
+		assert(result.count <= ids.count, "only the IDs asked about are kept")
 		return result
 	}
 }

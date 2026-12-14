@@ -26,7 +26,8 @@ struct PresetThumbnail: View {
 					with: .color(
 						lit
 							? Theme.Colors.mark
-							: .white.opacity(isEnabled ? (increased ? 0.5 : 0.28) : (increased ? 0.22 : 0.1))))
+							: .white.opacity(
+								isEnabled ? (increased ? 0.5 : 0.28) : (increased ? 0.22 : 0.1))))
 				if increased, !lit {
 					context.stroke(path, with: .color(.white.opacity(0.6)), lineWidth: 0.5)
 				}

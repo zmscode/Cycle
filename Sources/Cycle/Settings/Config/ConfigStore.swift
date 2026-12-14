@@ -20,6 +20,13 @@ final class ConfigStore: @unchecked Sendable {
 	private var saveWork: DispatchWorkItem?
 	private var directorySource: DispatchSourceFileSystemObject?
 	private var fileSource: DispatchSourceFileSystemObject?
+	private var overridesPreviews: Bool?
+
+	/// Debug renders force previews on or off without touching `cycle.config`.
+	var previewsOverride: Bool? {
+		get { lock.withLock { overridesPreviews } }
+		set { lock.withLock { overridesPreviews = newValue } }
+	}
 
 	var config: CycleConfig {
 		lock.withLock { current }
@@ -33,6 +40,8 @@ final class ConfigStore: @unchecked Sendable {
 			?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config")
 		directory = base.appending(path: "cycle", directoryHint: .isDirectory)
 		url = directory.appending(path: "cycle.config")
+		assert(url.isFileURL, "the config is a file on disk")
+		assert(url.deletingLastPathComponent() == directory, "the config is in Cycle's folder")
 		if let data = try? Data(contentsOf: url) {
 			current = Self.decode(data) ?? CycleConfig()
 			lastData = data
@@ -49,6 +58,7 @@ final class ConfigStore: @unchecked Sendable {
 			change(&next)
 			guard next != current else { return false }
 			current = next
+			assert(current == next, "the change is kept")
 			return true
 		}
 		guard changed else { return }
@@ -57,9 +67,11 @@ final class ConfigStore: @unchecked Sendable {
 
 	/// Starts watching the file for edits made outside Cycle. Call once, on main.
 	func watch() {
+		assert(Thread.isMainThread, "file events are handled on main")
 		guard directorySource == nil else { return }
 		directorySource = source(for: directory) { [weak self] in self?.reload() }
 		watchFile()
+		assert(fileSource == nil || directorySource != nil, "the file is watched within its folder")
 	}
 
 	/// Opens the file in the app registered for it, else TextEdit (".config" usually has
@@ -71,6 +83,8 @@ final class ConfigStore: @unchecked Sendable {
 			saveWork.cancel()
 			writeNow()
 		}
+		assert(saveWork == nil || saveWork?.isCancelled == true, "nothing waits to be saved")
+		assert(url.isFileURL, "the editor opens a file on disk")
 		let workspace = NSWorkspace.shared
 		if workspace.urlForApplication(toOpen: url) != nil {
 			workspace.open(url)
@@ -86,8 +100,11 @@ final class ConfigStore: @unchecked Sendable {
 
 	private func scheduleSave() {
 		saveWork?.cancel()
+		assert(Thread.isMainThread, "saves are scheduled on main")
 		let work = DispatchWorkItem { [weak self] in self?.writeNow() }
 		saveWork = work
+		assert(!work.isCancelled, "the new save is pending")
+		// Settings change in bursts while a slider moves; one write covers the burst.
 		DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
 	}
 
@@ -95,7 +112,14 @@ final class ConfigStore: @unchecked Sendable {
 		saveWork = nil
 		let encoder = JSONEncoder()
 		encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-		guard let data = try? encoder.encode(config) else { return }
+		let data: Data
+		do {
+			data = try encoder.encode(config)
+		} catch {
+			assertionFailure("a config always encodes: \(error)")
+			return
+		}
+		assert(!data.isEmpty, "a config encodes to a JSON object")
 		lock.withLock { lastData = data }
 		do {
 			try FileManager.default.createDirectory(
@@ -107,6 +131,7 @@ final class ConfigStore: @unchecked Sendable {
 		}
 		// An atomic write replaces the file, so the old one's watcher is stale.
 		watchFile()
+		assert(saveWork == nil, "nothing waits once written")
 	}
 
 	// MARK: Watching
@@ -118,6 +143,8 @@ final class ConfigStore: @unchecked Sendable {
 	}
 
 	private func reload() {
+		assert(Thread.isMainThread, "file events arrive on main")
+		// The file can vanish mid-save (an atomic write renames over it); the next event reads it.
 		guard let data = try? Data(contentsOf: url) else { return }
 		let isNew: Bool = lock.withLock {
 			guard data != lastData else { return false }
@@ -136,12 +163,14 @@ final class ConfigStore: @unchecked Sendable {
 			current = config
 			return true
 		}
+		assert(!changed || self.config == config, "the edit is now the config")
 		if changed { MainActor.assumeIsolated { onExternalChange?() } }
 	}
 
 	private func source(for url: URL, onChange: @escaping () -> Void)
 		-> DispatchSourceFileSystemObject?
 	{
+		precondition(url.isFileURL, "only files on disk can be watched")
 		let descriptor = open(url.path, O_EVTONLY)
 		guard descriptor >= 0 else { return nil }
 		let source = DispatchSource.makeFileSystemObjectSource(
@@ -150,6 +179,7 @@ final class ConfigStore: @unchecked Sendable {
 		source.setEventHandler(handler: onChange)
 		source.setCancelHandler { close(descriptor) }
 		source.resume()
+		assert(!source.isCancelled, "the watch is live")
 		return source
 	}
 

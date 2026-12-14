@@ -1,3 +1,4 @@
+// R5 exception: `reverseMask` is a view modifier; it describes a view and holds no logic.
 import SwiftUI
 
 /// The dimmed screen with a hole over System Settings, and its caption.

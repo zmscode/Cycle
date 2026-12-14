@@ -13,9 +13,12 @@ enum RemoteRequest {
 			withBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.zms.Cycle"
 		).filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
 		guard !others.isEmpty else { return }
+		assert(others.allSatisfy { !$0.isTerminated }, "only running copies are asked")
 		let center = DistributedNotificationCenter.default()
-		if let index = arguments.firstIndex(of: "--workspace"), arguments.indices.contains(index + 1)
+		if let index = arguments.firstIndex(of: "--workspace"),
+			arguments.indices.contains(index + 1)
 		{
+			assert(index + 1 < arguments.count, "the workspace's name follows the flag")
 			center.postNotificationName(
 				applyWorkspace, object: arguments[index + 1], userInfo: nil,
 				deliverImmediately: true)

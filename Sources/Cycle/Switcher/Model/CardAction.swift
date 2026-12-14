@@ -8,33 +8,22 @@ enum CardAction: CaseIterable {
 	/// The three standard controls, in macOS order. Quit sits after them, apart.
 	static let trafficLights: [CardAction] = [.close, .minimize, .fullScreen]
 
-	var title: LocalizedStringKey {
-		switch self {
-		case .quit: "Quit App"
-		case .close: "Close Window"
-		case .minimize: "Minimize"
-		case .fullScreen: "Full Screen"
-		case .hide: "Hide App"
-		}
-	}
+	var title: LocalizedStringKey { LocalizedStringKey(traits.title) }
+	var systemImage: String { traits.systemImage }
+	var color: Color { traits.color }
 
-	var systemImage: String {
-		switch self {
-		case .quit: "power"
-		case .close: "xmark"
-		case .minimize: "minus"
-		case .fullScreen: "arrow.up.left.and.arrow.down.right"
-		case .hide: "eye.slash"
-		}
-	}
-
-	var color: Color {
-		switch self {
-		case .quit: Theme.Colors.quit
-		case .close: Theme.Colors.close
-		case .minimize: Theme.Colors.minimize
-		case .fullScreen: Theme.Colors.fullScreen
-		case .hide: Theme.Colors.hide
-		}
+	private var traits: (title: String, systemImage: String, color: Color) {
+		let traits: (title: String, systemImage: String, color: Color) =
+			switch self {
+			case .quit: ("Quit App", "power", Theme.Colors.quit)
+			case .close: ("Close Window", "xmark", Theme.Colors.close)
+			case .minimize: ("Minimize", "minus", Theme.Colors.minimize)
+			case .fullScreen:
+				("Full Screen", "arrow.up.left.and.arrow.down.right", Theme.Colors.fullScreen)
+			case .hide: ("Hide App", "eye.slash", Theme.Colors.hide)
+			}
+		assert(!traits.title.isEmpty, "every action is named for VoiceOver")
+		assert(!traits.systemImage.contains(" "), "a symbol name has no spaces")
+		return traits
 	}
 }

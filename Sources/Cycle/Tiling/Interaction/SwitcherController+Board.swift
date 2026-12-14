@@ -5,25 +5,17 @@ import RiftCore
 /// the board shows under the switcher, with grips on its dividers to resize the windows.
 /// Picking up a window uses the same board to drop it on. A right-click outside the
 /// switcher undoes the last tiling change.
-extension SwitcherController {
+extension SwitcherController: TilingCoordinatorDelegate {
+	func windowsPlaced(_ ids: [CGWindowID]) { windowsMoved(ids) }
+
+	func unfitChanged(_ unfit: Set<CGWindowID>) { state.unfitIDs = unfit }
+
 	/// Wires the board's grips and layout updates. Called once.
 	func setUpBoard() {
-		tiling.onLayoutChanged = { [weak self] display, layout in
-			self?.layoutChanged(display, layout)
-		}
-		tiling.onUnfitChanged = { [weak self] unfit in self?.state.unfitIDs = unfit }
-		boardDividers.onBegin = { [weak self] item, pointer in
-			guard let self, let real = self.realPoint(fromBoard: pointer) else { return }
-			self.tiling.beginResize(display: item.display, splitID: item.splitID, pointer: real)
-		}
-		boardDividers.onMove = { [weak self] pointer in
-			guard let self, let real = self.realPoint(fromBoard: pointer) else { return }
-			self.tiling.moveResize(to: real)
-		}
-		boardDividers.onEnd = { [weak self] in self?.tiling.endResize() }
-		boardDividers.onReset = { [weak self] item in
-			self?.tiling.resetDivider(display: item.display, splitID: item.splitID)
-		}
+		assert(tiling.delegate == nil, "the board is wired once")
+		tiling.delegate = self
+		boardDividers.delegate = self
+		assert(boardDividers.delegate === self, "board grips resize windows")
 	}
 
 	/// Shows the board under the switcher if its screen has a tiled layout (or moves it,
@@ -38,6 +30,8 @@ extension SwitcherController {
 			layout: layout, visible: screen.visibleFrameTopLeft, placement: placement,
 			displayScale: screen.backingScaleFactor)
 		state.unfitIDs = tiling.unfit
+		assert(state.board?.layout == layout, "the board shows the screen's layout")
+		assert(state.board?.rect == placement.screen, "the board sits where the overlay put it")
 		showBoardTiles()
 		showBoardDividers()
 	}
@@ -46,7 +40,9 @@ extension SwitcherController {
 		state.board = nil
 		boardDividers.hideAll()
 		hideBoardTiles()
+		assert(state.board == nil, "the board is gone")
 		if state.drag == nil { tilingOverlay.hide() }
+		assert(state.drag != nil || state.board == nil, "nothing is left on the overlay")
 	}
 
 	/// Grips on the board's dividers (not while a window is being dragged over it).
@@ -54,6 +50,7 @@ extension SwitcherController {
 		guard state.drag == nil, let board = state.board, let screen = panelScreen,
 			let display = screen.displayUUID
 		else { return boardDividers.hideAll() }
+		assert(Theme.Tiling.boardGripThickness > 0, "board grips can be grabbed")
 		let items = (board.geometry?.dividers ?? []).map { divider in
 			let line = board.toBoard(divider.line)
 			let rect = Self.widened(line, axis: divider.axis, to: Theme.Tiling.boardGripThickness)
@@ -61,16 +58,19 @@ extension SwitcherController {
 				display: display, splitID: divider.splitID, axis: divider.axis,
 				frame: tilingOverlay.global(rect))
 		}
+		assert(items.allSatisfy { $0.display == display }, "grips for the switcher's screen")
 		boardDividers.show(items)
 	}
 
 	/// A display's layout changed (a drop, a divider drag, a window closing, undo).
-	private func layoutChanged(_ display: String, _ layout: RiftLayout<CGWindowID>?) {
+	func layoutChanged(_ display: String, _ layout: RiftLayout<CGWindowID>?) {
 		guard isActive, panelScreen?.displayUUID == display else { return }
 		guard let layout else { return hideBoard() }
 		guard var board = state.board else { return showBoard() }
+		assert(!display.isEmpty, "a display has an ID")
 		board.layout = layout
 		state.board = board
+		assert(state.board?.layout == layout, "the board follows the layout")
 		showBoardDividers()
 	}
 
@@ -82,14 +82,12 @@ extension SwitcherController {
 
 	/// `rect` grown across `axis` to at least `thickness`, keeping its centre.
 	private static func widened(_ rect: CGRect, axis: RiftAxis, to thickness: CGFloat) -> CGRect {
-		switch axis {
-		case .horizontal:
-			let grow = max(0, thickness - rect.width) / 2
-			return rect.insetBy(dx: -grow, dy: 0)
-		case .vertical:
-			let grow = max(0, thickness - rect.height) / 2
-			return rect.insetBy(dx: 0, dy: -grow)
-		}
+		let horizontal = axis == .horizontal
+		let grow = max(0, thickness - (horizontal ? rect.width : rect.height)) / 2
+		let wide = horizontal ? rect.insetBy(dx: -grow, dy: 0) : rect.insetBy(dx: 0, dy: -grow)
+		assert(abs(wide.midX - rect.midX) < 0.5, "widening keeps the centre")
+		assert((horizontal ? wide.width : wide.height) >= thickness - 0.5, "it's thick enough")
+		return wide
 	}
 
 	/// The tiled layout of the screen under the pointer, as preset slots numbered from 0
@@ -98,8 +96,11 @@ extension SwitcherController {
 		guard let layout = tiling.layout(for: SwitcherPanel.screenUnderPointer(), windows: [])
 		else { return nil }
 		let ids = layout.paneIDs
+		assert(Set(ids).count == ids.count, "a window is in a layout once")
 		let number = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
-		return layout.mapPanes { number[$0] ?? 0 }
+		let slots = layout.mapPanes { number[$0] ?? 0 }
+		assert(slots.paneIDs == Array(ids.indices), "slots are numbered in order")
+		return slots
 	}
 
 	// MARK: Undo
@@ -111,13 +112,34 @@ extension SwitcherController {
 		guard isActive else { return false }
 		let height = NSScreen.screens.first?.frame.height ?? 0
 		let appKit = CGPoint(x: point.x, y: height - point.y)
+		assert(height > 0, "there's a main screen to measure from")
 		if let frame = panelFrame, frame.contains(appKit) { return false }
 		// The board's tiles have a menu of their own.
 		if isOnBoard(appKit) { return false }
 		if settingsPanel.isVisible, settingsPanel.frame?.contains(appKit) == true { return false }
 		// Off by default: a right-click normally belongs to the app under the pointer.
 		guard Settings.tilingRightClickUndo else { return false }
+		assert(!isOnBoard(appKit), "the board's own right-clicks open its menu")
 		undoTiling()
 		return true
+	}
+}
+
+/// The board's grips resize the real windows: their pointer is mapped onto the screen.
+extension SwitcherController: DividerHandlesDelegate {
+	func dividerBegan(_ item: DividerHandleItem, at pointer: CGPoint) {
+		guard let real = realPoint(fromBoard: pointer) else { return }
+		tiling.beginResize(display: item.display, splitID: item.splitID, pointer: real)
+	}
+
+	func dividerMoved(to pointer: CGPoint) {
+		guard let real = realPoint(fromBoard: pointer) else { return }
+		tiling.moveResize(to: real)
+	}
+
+	func dividerEnded() { tiling.endResize() }
+
+	func dividerReset(_ item: DividerHandleItem) {
+		tiling.resetDivider(display: item.display, splitID: item.splitID)
 	}
 }

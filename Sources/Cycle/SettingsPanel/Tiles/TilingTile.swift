@@ -42,7 +42,9 @@ struct TilingTile: View {
 	}
 
 	private var options: some View {
-		VStack(alignment: .leading, spacing: 10) {
+		assert(draft == nil, "the options show while no preset is being edited")
+		assert(settings.tilingMainShare > 0, "the main window takes some of the screen")
+		return VStack(alignment: .leading, spacing: 10) {
 			Text("Tiling").font(.callout.bold())
 			LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 8) {
 				ForEach(TilingPreset.all(customs: settings.tilingCustomPresets)) { preset in
@@ -83,19 +85,21 @@ struct TilingTile: View {
 
 	private func newPreset() {
 		let number = settings.tilingCustomPresets.count + 1
-		openEditor(
-			PresetDraft(
-				startingWith: BuiltinPreset.halves.layout(mainShare: 0.5), name: "Custom \(number)")
-		)
+		let layout = BuiltinPreset.halves.layout(mainShare: 0.5)
+		assert(layout.paneIDs.count == 2, "a new preset starts as halves")
+		openEditor(PresetDraft(startingWith: layout, name: "Custom \(number)"))
+		assert(draft?.isNew ?? false, "the editor opens on the new preset")
 	}
 
 	private func edit(_ preset: TilingPreset) {
+		assert(!preset.id.isEmpty, "a preset on the board has an ID")
 		if case .builtin(let builtin) = preset.shape {
 			return openEditor(PresetDraft(adjusting: builtin, mainShare: settings.tilingMainShare))
 		}
 		guard let custom = settings.tilingCustomPresets.first(where: { $0.id == preset.id }) else {
 			return
 		}
+		assert(preset.isCustom, "only custom presets are edited in place")
 		openEditor(PresetDraft(editing: custom))
 	}
 
@@ -126,18 +130,23 @@ struct TilingTile: View {
 			shown.append(preset.id)
 		}
 		settings.tilingPresets = shown.compactMap { TilingPreset.named($0, customs: customs) }
+		assert(settings.tilingCustomPresets.contains(preset), "the preset is saved")
+		assert(Set(shown).count == shown.count, "each preset is shown once")
 		closeEditor()
 	}
 
 	private func delete() {
 		guard let draft else { return }
+		assert(!draft.isNew, "only a saved preset can be deleted")
 		settings.tilingCustomPresets.removeAll { $0.id == draft.id }
 		settings.tilingPresets.removeAll { $0.id == draft.id }
+		assert(!settings.tilingPresets.contains { $0.id == draft.id }, "it's off the board")
 		closeEditor()
 	}
 
 	private func toggle(_ preset: TilingPreset) {
 		var presets = settings.tilingPresets
+		let count = presets.count
 		if let index = presets.firstIndex(of: preset) {
 			presets.remove(at: index)
 		} else {
@@ -151,6 +160,8 @@ struct TilingTile: View {
 			let shown = Set(presets)
 			presets = all.filter(shown.contains)
 		}
+		assert(abs(presets.count - count) == 1, "a toggle shows or hides one preset")
+		assert(Set(presets).count == presets.count, "each preset is shown once")
 		settings.tilingPresets = presets
 	}
 

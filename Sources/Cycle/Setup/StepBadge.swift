@@ -31,7 +31,9 @@ struct StepBadge: View {
 	}
 
 	private var accessibilityText: Text {
-		switch state {
+		assert(number >= 1, "steps are numbered from 1")
+		assert(number <= 2, "there are two grants")
+		return switch state {
 		case .granted: Text("Step \(number), done")
 		case .current: Text("Step \(number), current")
 		case .upcoming: Text("Step \(number), next")

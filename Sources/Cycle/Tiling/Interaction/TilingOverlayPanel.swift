@@ -26,7 +26,9 @@ final class TilingOverlayPanel {
 		let panel = self.panel ?? makePanel()
 		self.panel = panel
 		panel.setFrame(screen.frame, display: false)
+		assert(panel.ignoresMouseEvents, "the drag stays with the switcher panel")
 		panel.orderFrontRegardless()
+		assert(screenFrame == screen.frame, "the overlay covers the switcher's screen")
 		return placement(picturing: screen, below: switcher, presets: presets)
 	}
 
@@ -38,7 +40,9 @@ final class TilingOverlayPanel {
 		var placement = Self.placement(
 			frame: screenFrame, visible: screenVisible, pictured: pictured.visibleFrame,
 			switcher: switcher, presets: presets)
+		assert(screenFrame.width > 0, "the overlay covers a screen")
 		placement.displays = Self.displayChips(in: placement)
+		assert(placement.displays.count <= NSScreen.screens.count, "one chip per display")
 		return placement
 	}
 
@@ -63,6 +67,9 @@ final class TilingOverlayPanel {
 					rect: CGRect(x: x, y: y, width: width, height: height)), at: 0)
 			x -= spacing
 		}
+		assert(chips.count <= screens.count, "at most one chip per display")
+		let ordered = zip(chips, chips.dropFirst()).allSatisfy { $0.rect.maxX <= $1.rect.minX }
+		assert(ordered, "the chips run left to right, like the displays")
 		return chips
 	}
 
@@ -97,6 +104,7 @@ final class TilingOverlayPanel {
 		presets: [TilingPreset]
 	) -> BoardPlacement {
 		let pictured = pictured ?? visible
+		assert(frame.contains(visible) || visible.isEmpty, "the visible area is on the screen")
 		let aspect = pictured.height / max(pictured.width, 1)
 		// Tall displays get a narrower card, so it fits under the switcher.
 		let width = min(
@@ -147,6 +155,8 @@ final class TilingOverlayPanel {
 			return PresetChip(
 				preset: preset, rect: CGRect(x: x, y: chipY, width: chipWidth, height: chipHeight))
 		}
+		assert(chips.count == presets.count, "one chip per preset")
+		assert(card.contains(board.insetBy(dx: 1, dy: 1)), "the board sits on its card")
 		return BoardPlacement(card: card, screen: board, chips: chips)
 	}
 
@@ -167,6 +177,8 @@ final class TilingOverlayPanel {
 		let host = NSHostingView(rootView: TilingOverlayView(state: state))
 		host.sizingOptions = []
 		panel.contentView = host
+		assert(panel.ignoresMouseEvents, "the overlay is click-through")
+		assert(panel.level > .popUpMenu, "the overlay is above the switcher")
 		return panel
 	}
 }

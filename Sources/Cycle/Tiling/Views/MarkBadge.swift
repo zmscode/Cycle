@@ -20,7 +20,9 @@ struct MarkBadge: View {
 extension View {
 	/// The mark badge in the top-right corner, when `number` is set.
 	func markBadge(_ number: Int?) -> some View {
-		overlay(alignment: .topTrailing) {
+		assert((number ?? 1) >= 1, "marks are numbered from 1")
+		assert((number ?? 1) < 100, "the badge fits two digits")
+		return overlay(alignment: .topTrailing) {
 			if let number {
 				MarkBadge(number: number)
 					.offset(x: 6, y: -6)

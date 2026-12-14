@@ -7,6 +7,7 @@ extension SwitcherController {
 	/// Wires the board's hit layer. Called once.
 	func setUpBoardTiles() {
 		let tiles = boardTilePanel.tiles
+		assert(tiles.onBegin == nil, "the hit layer is wired once")
 		tiles.tileAt = { [weak self] point in self?.boardTile(at: point) }
 		tiles.onBegin = { [weak self] id in self?.beginDrag(id, fromBoard: true) }
 		tiles.onMove = { [weak self] point in self?.moveDrag(to: point) }
@@ -15,6 +16,7 @@ extension SwitcherController {
 			guard let self else { return }
 			self.showMenu(for: id, onBoard: true, event: event, in: self.boardTilePanel.tiles)
 		}
+		assert(boardTilePanel.contentView === tiles, "the panel shows the hit layer")
 	}
 
 	/// Puts the hit layer over the board while it shows (and keeps it there during a drag

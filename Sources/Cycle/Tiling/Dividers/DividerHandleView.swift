@@ -1,6 +1,16 @@
 import AppKit
 import RiftCore
 
+/// Hears what's done to a grip.
+@MainActor
+protocol DividerGripOwner: AnyObject {
+	func gripBegan(_ grip: DividerHandleView, at pointer: CGPoint)
+	func gripMoved(to pointer: CGPoint)
+	func gripEnded()
+	/// Double-clicked: even the split up.
+	func gripReset(_ grip: DividerHandleView)
+}
+
 /// A divider grip: a rounded pill centred in the gap that grows and takes the accent colour
 /// under the pointer, with a hairline the length of the divider while it's dragged. Shows
 /// the resize cursor, and reports drags and double-clicks in window-server coordinates.
@@ -9,10 +19,7 @@ final class DividerHandleView: NSView {
 		didSet { needsDisplay = true }
 	}
 	var style: DividerHandleStyle = .screen
-	var onBegin: ((CGPoint) -> Void)?
-	var onMove: ((CGPoint) -> Void)?
-	var onEnd: (() -> Void)?
-	var onReset: (() -> Void)?
+	weak var owner: (any DividerGripOwner)?
 
 	private var isHovered = false {
 		didSet { needsDisplay = true }
@@ -27,11 +34,13 @@ final class DividerHandleView: NSView {
 	override func updateTrackingAreas() {
 		super.updateTrackingAreas()
 		trackingAreas.forEach(removeTrackingArea)
+		assert(trackingAreas.isEmpty, "old tracking areas are gone")
 		addTrackingArea(
 			NSTrackingArea(
 				rect: bounds,
 				options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
 				owner: self))
+		assert(trackingAreas.count == 1, "one area tracks the whole grip")
 	}
 
 	override func mouseEntered(with event: NSEvent) {
@@ -49,25 +58,29 @@ final class DividerHandleView: NSView {
 	}
 
 	override func mouseDown(with event: NSEvent) {
+		assert(event.type == .leftMouseDown, "only the left button drags a grip")
 		if event.clickCount == 2 {
-			onReset?()
+			owner?.gripReset(self)
 			return
 		}
+		assert(!isDragging, "a drag ends before the next begins")
 		isDragging = true
 		cursor.set()
-		onBegin?(Self.pointer)
+		owner?.gripBegan(self, at: Self.pointer)
 	}
 
 	override func mouseDragged(with event: NSEvent) {
 		guard isDragging else { return }
 		cursor.set()
-		onMove?(Self.pointer)
+		owner?.gripMoved(to: Self.pointer)
 	}
 
 	override func mouseUp(with event: NSEvent) {
 		guard isDragging else { return }
 		isDragging = false
-		onEnd?()
+		assert(event.type == .leftMouseUp, "only the left button ends a drag")
+		owner?.gripEnded()
+		assert(!isDragging, "the grip is let go")
 		if !isHovered { NSCursor.arrow.set() }
 	}
 
@@ -92,6 +105,8 @@ final class DividerHandleView: NSView {
 		let horizontal = axis == .horizontal
 		let length = horizontal ? bounds.height : bounds.width
 		let across = horizontal ? bounds.width : bounds.height
+		assert(length >= 0, "a grip's length is never negative")
+		assert(across >= 0, "a grip's thickness is never negative")
 
 		if isDragging {
 			// The divider's whole length, so the split being moved is plain.

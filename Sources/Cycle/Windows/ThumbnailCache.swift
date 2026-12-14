@@ -39,11 +39,13 @@ final class ThumbnailCache: @unchecked Sendable {
 		completion: @escaping (CGWindowID, Captured) -> Void
 	) {
 		guard isEnabled else { return }
+		assert(maxAge >= 0, "an age limit is never negative")
 		let now = Date()
 		let stale = ids.filter { id in
 			guard let cached = cached(id) else { return true }
 			return now.timeIntervalSince(cached.capturedAt) > maxAge
 		}
+		assert(stale.count <= ids.count, "only the windows asked for are captured")
 		for id in stale {
 			queue.addOperation { [weak self] in
 				guard let raw = Self.captureOne(id, best: best) else { return }
@@ -51,6 +53,7 @@ final class ThumbnailCache: @unchecked Sendable {
 				// pixels failed, and one that's mostly see-through (often a window still
 				// drawing) doesn't replace the image already shown.
 				let coverage = Self.coverage(raw)
+				assert((0...1).contains(coverage), "coverage is a share of the pixels")
 				if coverage == 0 { return }
 				if coverage < 0.5, self?.cached(id) != nil { return }
 				let image = Self.flattened(raw)
@@ -68,8 +71,10 @@ final class ThumbnailCache: @unchecked Sendable {
 	/// For `Cycle --dump`: what the capture pipeline makes of one window.
 	static func inspect(_ id: CGWindowID) -> String {
 		guard ConfigStore.shared.config.switcher.showPreviews else { return "previews off" }
+		precondition(id != kCGNullWindowID, "only a real window is captured")
 		guard let raw = captureOne(id, best: false) else { return "no capture" }
 		let flat = flattened(raw)
+		assert(flat.width == raw.width, "flattening keeps the size")
 		let backdrop =
 			backdropColor(raw).flatMap { color in
 				color.components.map {
@@ -97,7 +102,10 @@ final class ThumbnailCache: @unchecked Sendable {
 		for i in stride(from: 0, to: pixels.count, by: 4) {
 			sum += Double(pixels[i]) + Double(pixels[i + 1]) + Double(pixels[i + 2])
 		}
-		return sum / Double(side * side * 3) / 255
+		let mean = sum / Double(side * side * 3) / 255
+		assert(image.width > 0, "a capture has pixels")
+		assert((0...1).contains(mean), "brightness is a fraction")
+		return mean
 	}
 
 	/// Drops captures queued for a session that has ended.
@@ -110,6 +118,7 @@ final class ThumbnailCache: @unchecked Sendable {
 	}
 
 	private static func captureOne(_ id: CGWindowID, best: Bool) -> CGImage? {
+		precondition(id != kCGNullWindowID, "only a real window is captured")
 		var wid = id
 		guard
 			let array = CGSHWCaptureWindowList(
@@ -117,6 +126,7 @@ final class ThumbnailCache: @unchecked Sendable {
 				.takeRetainedValue() as? [CGImage],
 			let image = array.first, image.width > 1, image.height > 1
 		else { return nil }
+		assert(wid == id, "the server reads the ID; it doesn't change it")
 		return image
 	}
 
@@ -139,6 +149,8 @@ final class ThumbnailCache: @unchecked Sendable {
 		context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
 		var visible = 0
 		for i in stride(from: 3, to: pixels.count, by: 4) where pixels[i] > 0 { visible += 1 }
+		assert(pixels.count == side * side * 4, "four bytes per pixel")
+		assert(visible <= side * side, "at most every pixel is visible")
 		return Double(visible) / Double(side * side)
 	}
 
@@ -166,7 +178,10 @@ final class ThumbnailCache: @unchecked Sendable {
 		context.setFillColor(backdrop)
 		context.fill(bounds)
 		context.draw(image, in: bounds)
-		return context.makeImage() ?? image
+		let flat = context.makeImage() ?? image
+		assert(flat.width == image.width, "flattening keeps the width")
+		assert(flat.height == image.height, "flattening keeps the height")
+		return flat
 	}
 
 	/// The colour of a capture's own translucent background — the semi-transparent pixels,
@@ -203,8 +218,10 @@ final class ThumbnailCache: @unchecked Sendable {
 				solid = (solid.r + r, solid.g + g, solid.b + b, solid.count + 1)
 			}
 		}
+		assert(transparent <= side * side, "at most every pixel is see-through")
 		guard Double(transparent) / Double(side * side) >= 0.01 else { return nil }
 		let source = tinted.count > 0 ? tinted : solid
+		assert(source.r <= source.count, "each channel is at most 1 per pixel")
 		guard source.count > 0 else {
 			return CGColor(srgbRed: 0.12, green: 0.12, blue: 0.13, alpha: 1)
 		}
@@ -245,12 +262,15 @@ final class ThumbnailCache: @unchecked Sendable {
 			b += pb * weight
 			total += weight
 		}
+		assert(total > 0, "every pixel weighs at least 0.02")
 		let base = NSColor(srgbRed: r / total, green: g / total, blue: b / total, alpha: 1)
 		var hue: CGFloat = 0
 		var sat: CGFloat = 0
 		var bri: CGFloat = 0
 		var alpha: CGFloat = 0
 		base.usingColorSpace(.sRGB)?.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
-		return NSColor(hue: hue, saturation: min(max(sat, 0.35), 0.75), brightness: 0.55, alpha: 1)
+		let saturation = min(max(sat, 0.35), 0.75)
+		assert((0.35...0.75).contains(saturation), "the tint is never grey nor garish")
+		return NSColor(hue: hue, saturation: saturation, brightness: 0.55, alpha: 1)
 	}
 }

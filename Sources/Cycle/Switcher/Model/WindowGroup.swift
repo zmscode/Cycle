@@ -14,6 +14,8 @@ struct WindowGroup: Identifiable {
 			if members[key] == nil { order.append(key) }
 			members[key, default: []].append(index)
 		}
+		assert(order.count == members.count, "each app is one group")
+		assert(members.values.map(\.count).reduce(0, +) == windows.count, "every window is grouped")
 		return order.map { WindowGroup(id: $0, indices: members[$0] ?? []) }
 	}
 

@@ -1,6 +1,7 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import os
 
 // Private window-server and accessibility SPI. DockDoor Pro 1.8.0 imports the same set
 // (see docs/FINDINGS.md). CGS* and _AX* resolve through CoreGraphics / ApplicationServices
@@ -46,11 +47,13 @@ enum SkyLight {
 		guard let handle, let sym = dlsym(handle, "_SLPSSetFrontProcessWithOptions") else {
 			return nil
 		}
+		assert(MemoryLayout<SetFrontFn>.size == MemoryLayout<UnsafeRawPointer>.size, "one pointer")
 		return unsafeBitCast(sym, to: SetFrontFn.self)
 	}()
 
 	private static let postEvent: PostEventFn? = {
 		guard let handle, let sym = dlsym(handle, "SLPSPostEventRecordTo") else { return nil }
+		assert(MemoryLayout<PostEventFn>.size == MemoryLayout<UnsafeRawPointer>.size, "one pointer")
 		return unsafeBitCast(sym, to: PostEventFn.self)
 	}()
 
@@ -61,8 +64,11 @@ enum SkyLight {
 	/// Brings `pid` forward with `windowID` as its front window, switching Spaces if needed.
 	@discardableResult
 	static func setFrontProcess(pid: pid_t, windowID: CGWindowID) -> Bool {
+		precondition(pid > 0, "only a running process can come forward")
+		precondition(windowID != kCGNullWindowID, "a windowless app is activated instead")
 		var psn = ProcessSerialNumber()
 		guard GetProcessForPID(pid, &psn) == noErr, let setFront else { return false }
+		assert(psn.lowLongOfPSN != 0 || psn.highLongOfPSN != 0, "a running process has a PSN")
 		guard setFront(&psn, windowID, userGenerated) == .success else { return false }
 		makeKeyWindow(psn: &psn, windowID: windowID)
 		return true
@@ -74,11 +80,14 @@ enum SkyLight {
 	/// 0x10 at 0x3a and the window id at 0x3c. DockDoor posts it once.
 	private static func makeKeyWindow(psn: inout ProcessSerialNumber, windowID: CGWindowID) {
 		guard let postEvent else { return }
+		assert(windowID != kCGNullWindowID, "the record names a window")
 		var bytes = [UInt8](repeating: 0, count: 0x100)
 		bytes[0x04] = 0xf8
 		bytes[0x08] = 0x01
 		bytes[0x3a] = 0x10
 		func put<T>(_ value: T, at offset: Int) {
+			precondition(offset >= 0, "offsets count from the record's start")
+			precondition(offset + MemoryLayout<T>.size <= bytes.count, "the value fits the record")
 			withUnsafeBytes(of: value) { raw in
 				for (i, b) in raw.enumerated() { bytes[offset + i] = b }
 			}
@@ -86,6 +95,12 @@ enum SkyLight {
 		put(300000.0, at: 0x20)
 		put(300000.0, at: 0x28)
 		put(windowID, at: 0x3c)
-		_ = postEvent(&psn, &bytes)
+		assert(bytes.count == 0x100, "the record is 0x100 bytes")
+		let result = postEvent(&psn, &bytes)
+		// The front process has already changed; a window that doesn't become key is still
+		// focused by the AX raise that follows, so this is noted, not handled.
+		if result != .success {
+			Logger.cycle.notice("making window \(windowID) key failed: \(result.rawValue)")
+		}
 	}
 }

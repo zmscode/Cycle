@@ -7,33 +7,9 @@ import RiftCore
 extension SwitcherController {
 	/// Wires the drag tracker to this session. Called once.
 	func setUpDragTracker() {
-		dragTracker.pickUpCandidate = { [weak self] in
-			guard let self, self.isActive, !self.state.isShowingSettings,
-				let id = self.pointerWindowID,
-				let window = self.state.windows.first(where: { $0.id == id }),
-				WindowTiler.canTile(window)
-			else { return nil }
-			return id
-		}
-		dragTracker.isSwitcherWindow = { [weak self] window in
-			self?.panelOwns(window) ?? false
-		}
-		dragTracker.onPress = { [weak self] in self?.ignoresNextClick = false }
-		dragTracker.onRightClick = { [weak self] event in
-			guard let self, let id = self.pointerWindowID,
-				let view = event.window?.contentView
-			else { return }
-			// Marking by default; the menu when that's turned on. Option swaps the two.
-			let opensMenu = Settings.tilingRightClickMenu != event.modifierFlags.contains(.option)
-			if opensMenu {
-				self.showMenu(for: id, onBoard: false, event: event, in: view)
-			} else {
-				self.toggleMark(id)
-			}
-		}
-		dragTracker.onBegin = { [weak self] id in self?.beginDrag(id, fromBoard: false) }
-		dragTracker.onMove = { [weak self] point in self?.moveDrag(to: point) }
-		dragTracker.onEnd = { [weak self] in self?.endDrag() }
+		assert(dragTracker.delegate == nil, "the tracker is wired once")
+		dragTracker.delegate = self
+		assert(dragTracker.delegate === self, "drags reach the controller")
 	}
 
 	/// Picks up `id`: a card from the switcher, or a tile from the board.
@@ -41,6 +17,7 @@ extension SwitcherController {
 		guard isActive, state.drag == nil, let frame = panelFrame, let screen = panelScreen
 		else { return }
 		let layout = tiling.layout(for: screen, windows: state.recentOrder)
+		assert(dragTracker.isDragging || fromBoard, "a card drag comes from the tracker")
 		// The board may be showing already; the drag takes it over.
 		let placement =
 			state.board?.placement
@@ -57,14 +34,17 @@ extension SwitcherController {
 			pointer: tilingOverlay.local(NSEvent.mouseLocation), target: nil)
 		drag.fromBoard = fromBoard
 		state.drag = drag
+		assert(ids.first == id || ids.contains(id), "the window picked up is dragged")
 	}
 
 	func moveDrag(to point: CGPoint) {
 		guard var drag = state.drag else { return }
+		assert(!drag.windowIDs.isEmpty, "a drag carries a window")
 		drag.pointer = tilingOverlay.local(point)
 		drag.target = drag.board.target(at: drag.pointer, dragging: drag.windowIDs)
 		dwell(on: &drag)
 		state.drag = drag
+		assert(state.drag?.pointer == drag.pointer, "the drag follows the pointer")
 		dragCursor(for: drag).set()
 	}
 
@@ -77,6 +57,7 @@ extension SwitcherController {
 		}
 		// On a display chip nothing is dropped, whatever's beneath it.
 		if chip != nil { drag.target = nil }
+		assert(chip == nil || drag.target == nil, "a display chip is never a drop target")
 		let hovered = chip?.display == drag.screen.displayUUID ? nil : chip?.display
 		guard hovered != drag.hoveredDisplay else { return }
 		drag.hoveredDisplay = hovered
@@ -87,6 +68,7 @@ extension SwitcherController {
 			MainActor.assumeIsolated { self?.switchDrag(to: hovered) }
 		}
 		displayDwellWork = work
+		assert(drag.hoveredDisplay == hovered, "the dwell is for the display hovered")
 		DispatchQueue.main.asyncAfter(deadline: .now() + Theme.Tiling.displayDwell, execute: work)
 	}
 
@@ -96,6 +78,7 @@ extension SwitcherController {
 		guard var drag = state.drag, drag.hoveredDisplay == display, let frame = panelFrame,
 			let screen = NSScreen.screen(uuid: display)
 		else { return }
+		assert(screen.displayUUID == display, "the board pictures the display asked for")
 		let placement = tilingOverlay.placement(
 			picturing: screen, below: frame, presets: Settings.tilingPresets)
 		drag.screen = screen
@@ -107,6 +90,7 @@ extension SwitcherController {
 		drag.target = drag.board.target(at: drag.pointer, dragging: drag.windowIDs)
 		drag.updatePreview()
 		state.drag = drag
+		assert(state.drag?.hoveredDisplay == nil, "the dwell is spent")
 		Haptics.confirm()
 	}
 
@@ -116,6 +100,8 @@ extension SwitcherController {
 		if !drag.fromBoard { ignoresNextClick = true }
 		let lands = drag.untiles || (drag.target != nil && drag.result != nil)
 		cancelDrag(evaporating: !lands)
+		assert(state.drag == nil, "the drag is over")
+		assert(drag.fromBoard || ignoresNextClick, "the releasing click is handled")
 		if drag.untiles {
 			untile(drag.windowID)
 			return releaseIfModifierUp()
@@ -124,7 +110,8 @@ extension SwitcherController {
 		else { return releaseIfModifierUp() }
 		if drag.windowIDs.count > 1 { state.markedIDs = [] }
 		let label: String = if case .preset(let preset, _) = target { preset.title } else { "Move" }
-		tile(layout, on: drag.board, screen: drag.screen, focusing: drag.windowID, label: label)
+		applyTiling(
+			layout, on: drag.board, screen: drag.screen, focusing: drag.windowID, label: label)
 		showNotice(label == "Move" ? "Moved \(name(of: drag.windowID))" : label)
 	}
 
@@ -133,11 +120,14 @@ extension SwitcherController {
 		guard isActive, state.drag == nil,
 			let window = state.windows.first(where: { $0.id == id }), WindowTiler.canTile(window)
 		else { return }
+		let wasMarked = state.markedIDs.contains(id)
 		if let index = state.markedIDs.firstIndex(of: id) {
 			state.markedIDs.remove(at: index)
 		} else {
 			state.markedIDs.append(id)
 		}
+		assert(state.markedIDs.contains(id) != wasMarked, "the mark is toggled")
+		assert(Set(state.markedIDs).count == state.markedIDs.count, "a window is marked once")
 		Haptics.confirm()
 	}
 
@@ -148,6 +138,7 @@ extension SwitcherController {
 		let presets = Settings.tilingPresets
 		guard isActive, presets.indices.contains(index) else { return }
 		let preset = presets[index]
+		assert(index >= 0, "presets are counted from the first")
 		let ids: [CGWindowID]
 		if let drag = state.drag {
 			ids = drag.windowIDs
@@ -160,12 +151,13 @@ extension SwitcherController {
 		} else {
 			return
 		}
-		tile(ids, with: preset)
+		assert(state.drag == nil, "a drag is put down before tiling")
+		tileAll(ids, with: preset)
 	}
 
 	/// Lays out the switcher's screen with `preset`, `ids` in its slots, main slot first
 	/// (or in the empty slots, when the screen is already laid out that way).
-	func tile(_ ids: [CGWindowID], with preset: TilingPreset) {
+	func tileAll(_ ids: [CGWindowID], with preset: TilingPreset) {
 		guard isActive, let screen = panelScreen, !ids.isEmpty else { return }
 		let board = TilingBoard.offscreen(
 			on: screen, layout: tiling.layout(for: screen, windows: state.recentOrder))
@@ -173,8 +165,10 @@ extension SwitcherController {
 			let layout = board.filling(preset, with: ids)
 				?? board.dropping(ids, on: .preset(preset, slot: slot))
 		else { return }
+		assert(layout.contains(ids[0]), "the first window takes the main slot")
 		state.markedIDs = []
-		tile(layout, on: board, screen: screen, focusing: ids[0], label: preset.title)
+		assert(state.markedIDs.isEmpty, "marks are spent")
+		applyTiling(layout, on: board, screen: screen, focusing: ids[0], label: preset.title)
 		showNotice(preset.title + leftOutNote(before: board.layout, after: layout))
 	}
 
@@ -183,9 +177,11 @@ extension SwitcherController {
 		before: RiftLayout<CGWindowID>?, after: RiftLayout<CGWindowID>
 	) -> String {
 		let kept = Set(after.paneIDs)
+		assert(!kept.isEmpty, "a layout has a slot")
 		let names = (before?.paneIDs ?? []).filter {
 			!TilingSlot.isPlaceholder($0) && !kept.contains($0)
 		}.compactMap { id in state.recentOrder.first { $0.id == id }?.appName }
+		assert(names.count <= (before?.paneIDs.count ?? 0), "only windows that were tiled")
 		switch names.count {
 		case 0: return ""
 		case 1: return " · \(names[0]) left untiled"
@@ -204,9 +200,11 @@ extension SwitcherController {
 			if NSWorkspace.shared.isVoiceOverEnabled { announce(text) }
 			return
 		}
+		assert(!text.isEmpty, "a notice says something")
 		noticeSerial += 1
 		let note = TilingNote(
 			text: text, undoLabel: offersUndo ? tiling.undoLabel : nil, serial: noticeSerial)
+		assert(state.tilingNotice != note, "each notice is new")
 		state.tilingNotice = note
 		state.isHoldingNotice = false
 		announce(text)
@@ -215,6 +213,8 @@ extension SwitcherController {
 	}
 
 	private func announce(_ text: String) {
+		assert(!text.isEmpty, "an announcement says something")
+		assert(Thread.isMainThread, "announcements go out from the main thread")
 		NSAccessibility.post(
 			element: NSApp as Any, notification: .announcementRequested,
 			userInfo: [
@@ -224,6 +224,8 @@ extension SwitcherController {
 	}
 
 	private func dismissNotice(_ note: TilingNote, after seconds: TimeInterval) {
+		assert(seconds > 0, "a notice stays a moment")
+		assert(note.serial <= noticeSerial, "the notice was shown")
 		DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
 			guard let self, self.state.tilingNotice == note else { return }
 			// Still being read or reached for: check again shortly.
@@ -264,8 +266,10 @@ extension SwitcherController {
 		displayDwellWork?.cancel()
 		displayDwellWork = nil
 		guard let drag = state.drag else { return }
+		assert(displayDwellWork == nil, "no display switch is pending")
 		state.drag = nil
 		NSCursor.arrow.set()
+		assert(state.drag == nil, "the drag is put down")
 		if evaporating {
 			noticeSerial += 1
 			state.evaporating = EvaporatingDrag(
@@ -291,7 +295,9 @@ extension SwitcherController {
 	/// allowed" over its own tile, the closed hand otherwise.
 	private func dragCursor(for drag: WindowDrag) -> NSCursor {
 		if drag.untiles { return .disappearingItem }
+		assert(state.drag != nil, "the cursor is for a drag in progress")
 		let slack = Theme.Tiling.boardSlack
+		assert(slack >= 0, "the board's slack is never negative")
 		let overBoard = drag.board.rect.insetBy(dx: -slack, dy: -slack).contains(drag.pointer)
 		let overChip = drag.board.placement.displays.contains {
 			$0.rect.insetBy(dx: -4, dy: -4).contains(drag.pointer)
@@ -301,12 +307,14 @@ extension SwitcherController {
 	}
 
 	/// Saves and applies `layout`, moving every window in it to its frame.
-	private func tile(
+	private func applyTiling(
 		_ layout: RiftLayout<CGWindowID>, on board: TilingBoard, screen: NSScreen,
 		focusing id: CGWindowID, label: String
 	) {
+		assert(!label.isEmpty, "every change is named for undo")
 		state.selectedID = id
 		tiling.apply(layout, on: board, screen: screen, windows: state.recentOrder, label: label)
+		assert(state.selectedID == id, "the tiled window stays highlighted")
 		releaseIfModifierUp()
 	}
 
@@ -316,11 +324,13 @@ extension SwitcherController {
 		let spacing = (gap: Settings.tilingGap, margin: Settings.tilingMargin)
 		guard spacing != tilingSpacing else { return }
 		tilingSpacing = spacing
+		assert(spacing.gap.isFinite, "the gap is a size")
 		retileWork?.cancel()
 		let work = DispatchWorkItem { [weak self] in
 			MainActor.assumeIsolated { self?.tiling.retileAll() }
 		}
 		retileWork = work
+		assert(retileWork === work, "only the latest change retiles")
 		DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
 	}
 
@@ -329,4 +339,39 @@ extension SwitcherController {
 	func releaseIfModifierUp() {
 		if switchesOnRelease, !modifierPhysicallyHeld { commit() }
 	}
+}
+
+extension SwitcherController: DragTrackerDelegate {
+	func dragCandidate() -> CGWindowID? {
+		guard isActive, !state.isShowingSettings, let id = pointerWindowID,
+			let window = state.windows.first(where: { $0.id == id }),
+			WindowTiler.canTile(window)
+		else { return nil }
+		assert(state.windows.contains { $0.id == id }, "the card is in this session")
+		assert(canTile(id), "only tileable windows are picked up")
+		return id
+	}
+
+	func isSwitcherWindow(_ window: NSWindow?) -> Bool { panelOwns(window) }
+
+	func pressed() { ignoresNextClick = false }
+
+	func rightClicked(_ event: NSEvent) {
+		guard let id = pointerWindowID, let view = event.window?.contentView else { return }
+		assert(event.type == .rightMouseDown, "only a right-click opens this")
+		assert(isActive, "right-clicks are tracked during a session")
+		// Marking by default; the menu when that's turned on. Option swaps the two.
+		let opensMenu = Settings.tilingRightClickMenu != event.modifierFlags.contains(.option)
+		if opensMenu {
+			showMenu(for: id, onBoard: false, event: event, in: view)
+		} else {
+			toggleMark(id)
+		}
+	}
+
+	func dragBegan(_ id: CGWindowID) { beginDrag(id, fromBoard: false) }
+
+	func dragMoved(to location: CGPoint) { moveDrag(to: location) }
+
+	func dragEnded() { endDrag() }
 }

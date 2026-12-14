@@ -9,27 +9,19 @@ enum SwitcherStyle: String, CaseIterable {
 	/// A list with large app icons, and a big preview of the highlighted window.
 	case list
 
-	var title: String {
-		switch self {
-		case .grid: "Grid"
-		case .list: "List"
-		case .grouped: "Grouped by App"
-		}
-	}
+	var title: String { traits.title }
+	var shortTitle: String { traits.shortTitle }
+	var systemImage: String { traits.systemImage }
 
-	var shortTitle: String {
-		switch self {
-		case .grouped: "By App"
-		case .grid: "Grid"
-		case .list: "List"
-		}
-	}
-
-	var systemImage: String {
-		switch self {
-		case .grouped: "rectangle.3.group"
-		case .grid: "square.grid.3x2"
-		case .list: "list.bullet.rectangle"
-		}
+	private var traits: (title: String, shortTitle: String, systemImage: String) {
+		let traits: (title: String, shortTitle: String, systemImage: String) =
+			switch self {
+			case .grouped: ("Grouped by App", "By App", "rectangle.3.group")
+			case .grid: ("Grid", "Grid", "square.grid.3x2")
+			case .list: ("List", "List", "list.bullet.rectangle")
+			}
+		assert(traits.shortTitle.count <= traits.title.count, "the short title is no longer")
+		assert(!traits.systemImage.contains(" "), "a symbol name has no spaces")
+		return traits
 	}
 }

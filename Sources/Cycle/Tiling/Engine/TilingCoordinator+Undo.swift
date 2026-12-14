@@ -23,11 +23,14 @@ extension TilingCoordinator {
 	/// return to their places. Calls `done` with what was undone, or nil with nothing to undo.
 	func undo(done: @escaping (String?) -> Void) {
 		guard let change = history.popLast() else { return done(nil) }
+		assert(history.count < Self.historyLimit, "the history is bounded")
+		assert(!change.label.isEmpty, "every change is named in the menu")
 		loader.load(includeWindowless: false) { [weak self] snapshot in
 			MainActor.assumeIsolated {
 				guard let self else { return }
 				self.store.restore(change.before, for: change.display, windows: snapshot.windows)
-				self.onLayoutChanged?(change.display, self.store.layout(for: change.display))
+				let layout = self.store.layout(for: change.display)
+				self.delegate?.layoutChanged(change.display, layout)
 				self.retile([change.display], windows: snapshot.windows)
 				done(change.label)
 			}

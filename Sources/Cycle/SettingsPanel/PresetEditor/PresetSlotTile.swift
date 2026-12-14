@@ -48,7 +48,9 @@ struct PresetSlotTile: View {
 	}
 
 	private var label: some View {
-		VStack(spacing: 1) {
+		assert(number >= 1, "slots are numbered from 1")
+		assert(number <= PresetDraft.maximumSlots, "numbers stop at the slot limit")
+		return VStack(spacing: 1) {
 			Text(number, format: .number)
 				.font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
 				.foregroundStyle(.white.opacity(0.9))
@@ -63,7 +65,9 @@ struct PresetSlotTile: View {
 	}
 
 	private var actions: some View {
-		HStack(spacing: 3) {
+		assert(isHovered, "actions show on hover")
+		assert(canSplit || canRemove, "a slot can always be split or removed")
+		return HStack(spacing: 3) {
 			if canSplit {
 				PresetSlotAction(
 					title: "Split side by side", systemImage: "rectangle.split.2x1"

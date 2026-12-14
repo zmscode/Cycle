@@ -14,6 +14,8 @@ extension TilingCoordinator {
 			tree.paneIDs.contains { if case .window = $0 { true } else { false } }
 		})
 		else { return nil }
+		assert(!name.isEmpty, "a workspace has a name")
+		assert(!displays.isEmpty, "a workspace lays out a display")
 		return Workspace(name: name, displays: displays)
 	}
 
@@ -22,12 +24,16 @@ extension TilingCoordinator {
 	@discardableResult
 	func apply(_ workspace: Workspace) -> Int {
 		let connected = workspace.displays.filter { NSScreen.screen(uuid: $0.key) != nil }
+		assert(connected.count <= workspace.displays.count, "only the workspace's displays")
 		for (display, tree) in connected {
 			record(display, label: workspace.name)
 			store.replace(tree, for: display)
 		}
 		watcher.keep(only: store.tiledWindowIDs)
-		for display in connected.keys { onLayoutChanged?(display, store.layout(for: display)) }
+		for display in connected.keys {
+			assert(store.remembered[display] != nil, "each display has its new layout")
+			delegate?.layoutChanged(display, store.layout(for: display))
+		}
 		Self.launchMissingApps(for: workspace)
 		loader.load(includeWindowless: false) { [weak self] snapshot in
 			MainActor.assumeIsolated { self?.restore(from: snapshot.windows, force: true) }
@@ -45,6 +51,8 @@ extension TilingCoordinator {
 	}
 
 	private static func launchMissingApps(for workspace: Workspace) {
+		assert(Set(workspace.bundleIDs).count == workspace.bundleIDs.count, "each app opens once")
+		assert(Thread.isMainThread, "apps are opened from the main thread")
 		for bundleID in workspace.bundleIDs
 		where NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty {
 			guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)

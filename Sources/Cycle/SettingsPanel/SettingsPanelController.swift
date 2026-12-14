@@ -7,10 +7,22 @@ import SwiftUI
 /// Cycle is reopened from Finder or Spotlight it opens by itself in the middle of the
 /// screen. There's no menu-bar item.
 @MainActor
+protocol SettingsPanelHost: AnyObject {
+	/// Whether ⌘Tab reaches Cycle, for the permissions tile.
+	var tapIsRunning: Bool { get }
+	/// The screen's tiled layout as preset slots, for the editor's "This Screen".
+	func currentPresetLayout() -> RiftLayout<Int>?
+	/// The current layouts as a workspace named `name`.
+	func captureWorkspace(named name: String) -> Workspace?
+	/// Applies `workspace`; returns how many of its displays were skipped.
+	func applyWorkspaceFromSettings(_ workspace: Workspace) -> Int
+}
+
+@MainActor
 final class SettingsPanelController {
 	let settings = MenuSettings()
 	private let sizing = SettingsPanelSizing()
-	private let tapIsRunning: () -> Bool
+	private weak var host: (any SettingsPanelHost)?
 	private var panel: NSPanel?
 	/// Set for the standalone panel, which closes on a click elsewhere or Escape. In a
 	/// session the switcher handles both.
@@ -18,11 +30,6 @@ final class SettingsPanelController {
 	private var keyMonitor: Any?
 
 	var isVisible: Bool { panel?.isVisible == true }
-	/// The screen's tiled layout as preset slots, for the editor's "This Screen".
-	var currentLayout: () -> RiftLayout<Int>? = { nil }
-	/// The current layouts as a workspace; applying one (returns displays skipped).
-	var captureWorkspace: (String) -> Workspace? = { _ in nil }
-	var applyWorkspace: (Workspace) -> Int = { _ in 0 }
 
 	/// The panel's frame on screen while it's open.
 	var frame: CGRect? { isVisible ? panel?.frame : nil }
@@ -36,25 +43,29 @@ final class SettingsPanelController {
 		return preparedPanel().frame.size
 	}
 
-	init(tapIsRunning: @escaping () -> Bool) {
-		self.tapIsRunning = tapIsRunning
+	init(host: any SettingsPanelHost) {
+		self.host = host
 	}
 
 	/// Opens with its top-left corner at `topLeft` (screen coordinates), beside the switcher.
 	func show(topLeft: CGPoint) {
 		// Never past the bottom of the screen: the tiles scroll instead.
-		let visible = (NSScreen.screens.first { $0.frame.contains(topLeft) } ?? NSScreen.main)?
+		let visible =
+			(NSScreen.screens.first { $0.frame.contains(topLeft) } ?? NSScreen.main)?
 			.visibleFrame ?? .zero
 		sizing.maxHeight = min(sizing.maxHeight, topLeft.y - visible.minY - Self.screenMargin)
+		assert(topLeft.x.isFinite, "the anchor is a point on screen")
 		let panel = preparedPanel()
 		panel.setFrameTopLeftPoint(topLeft)
 		fadeIn(panel)
+		assert(panel.isVisible, "the panel is on screen")
 	}
 
 	/// Opens by itself, centred on the screen under the pointer.
 	func showStandalone() {
 		let visible = SwitcherPanel.screenUnderPointer().visibleFrame
 		sizing.maxHeight = visible.height - Self.screenMargin * 4
+		assert(sizing.maxHeight < visible.height, "the panel leaves a margin")
 		#if DEBUG
 			// For checking the scrolling layout on a big screen.
 			if let cap = ProcessInfo.processInfo.environment["CYCLE_SETTINGS_MAX_HEIGHT"]
@@ -68,9 +79,11 @@ final class SettingsPanelController {
 			CGPoint(
 				x: visible.midX - panel.frame.width / 2,
 				y: visible.midY - panel.frame.height / 2))
+		assert(visible.contains(CGPoint(x: panel.frame.midX, y: panel.frame.midY)), "centred")
 		NSApp.activate()
 		fadeIn(panel)
 		panel.makeKey()
+		assert(clickMonitor == nil, "the standalone panel is opened once")
 		clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [
 			.leftMouseDown, .rightMouseDown,
 		]) {
@@ -78,7 +91,7 @@ final class SettingsPanelController {
 			MainActor.assumeIsolated { self?.close() }
 		}
 		keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-			guard event.keyCode == 53 else { return event }
+			guard event.keyCode == Key.escape else { return event }
 			MainActor.assumeIsolated { self?.close() }
 			return nil
 		}
@@ -89,7 +102,9 @@ final class SettingsPanelController {
 		if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
 		clickMonitor = nil
 		keyMonitor = nil
+		assert(clickMonitor == nil, "a closed panel watches no clicks")
 		guard let panel, panel.isVisible else { return }
+		assert(panel.contentView != nil, "the panel was made with its view")
 		NSAnimationContext.runAnimationGroup({
 			$0.duration = 0.1
 			panel.animator().alphaValue = 0
@@ -106,6 +121,8 @@ final class SettingsPanelController {
 		let panel = self.panel ?? makePanel()
 		self.panel = panel
 		if let host = panel.contentView { panel.setContentSize(host.fittingSize) }
+		assert(self.panel === panel, "the panel is made once and kept")
+		assert(panel.contentView != nil, "the panel shows the settings view")
 		return panel
 	}
 
@@ -114,14 +131,17 @@ final class SettingsPanelController {
 		guard let panel, let host = panel.contentView else { return }
 		let top = panel.frame.maxY
 		let size = host.fittingSize
-		panel.setFrame(
-			CGRect(x: panel.frame.minX, y: top - size.height, width: size.width, height: size.height),
-			display: true, animate: false)
+		assert(size.height >= 0, "a fitting size is never negative")
+		let frame = CGRect(
+			x: panel.frame.minX, y: top - size.height, width: size.width, height: size.height)
+		panel.setFrame(frame, display: true, animate: false)
+		assert(panel.frame.maxY == top, "the top edge stays put")
 	}
 
 	private func fadeIn(_ panel: NSPanel) {
 		panel.alphaValue = 0
 		panel.orderFrontRegardless()
+		assert(panel.isVisible, "the panel is ordered in before it fades")
 		NSAnimationContext.runAnimationGroup {
 			$0.duration = 0.12
 			panel.animator().alphaValue = 1
@@ -142,12 +162,14 @@ final class SettingsPanelController {
 		let view = SettingsPanelView(
 			settings: settings,
 			permissions: .shared,
-			tapIsRunning: tapIsRunning,
+			tapIsRunning: { [weak self] in self?.host?.tapIsRunning ?? false },
 			onSetup: { [weak self] in self?.showSetup() },
 			onOpenConfig: { ConfigStore.shared.openInEditor() },
-			currentLayout: { [weak self] in self?.currentLayout() },
-			captureWorkspace: { [weak self] name in self?.captureWorkspace(name) },
-			applyWorkspace: { [weak self] workspace in self?.applyWorkspace(workspace) ?? 0 },
+			currentLayout: { [weak self] in self?.host?.currentPresetLayout() },
+			captureWorkspace: { [weak self] name in self?.host?.captureWorkspace(named: name) },
+			applyWorkspace: { [weak self] workspace in
+				self?.host?.applyWorkspaceFromSettings(workspace) ?? 0
+			},
 			onResize: { [weak self] in self?.fitToContent() },
 			onQuit: { NSApp.terminate(nil) },
 			sizing: sizing)
@@ -155,6 +177,8 @@ final class SettingsPanelController {
 		host.sizingOptions = [.intrinsicContentSize]
 		panel.contentView = host
 		panel.setContentSize(host.fittingSize)
+		assert(panel.level > .popUpMenu, "settings sit above the switcher")
+		assert(panel.contentView === host, "the panel shows the settings view")
 		return panel
 	}
 

@@ -9,9 +9,12 @@ final class WindowLoader {
 	private var isLoading = false
 	private var waiters: [(WindowEnumerator.Snapshot) -> Void] = []
 
-	func load(includeWindowless: Bool, completion: @escaping (WindowEnumerator.Snapshot) -> Void) {
+	func load(
+		includeWindowless: Bool, completion: @escaping (WindowEnumerator.Snapshot) -> Void
+	) {
 		waiters.append(completion)
 		guard !isLoading else { return }
+		assert(waiters.count == 1, "with no load running, nobody else is waiting")
 		isLoading = true
 		queue.async { [weak self] in
 			let snapshot = WindowEnumerator.collect(includeWindowless: includeWindowless)
@@ -19,11 +22,14 @@ final class WindowLoader {
 				MainActor.assumeIsolated { self?.deliver(snapshot) }
 			}
 		}
+		assert(isLoading, "the load is under way")
 	}
 
 	private func deliver(_ snapshot: WindowEnumerator.Snapshot) {
+		assert(isLoading, "a delivery answers a load")
 		isLoading = false
 		let waiting = waiters
+		assert(!waiting.isEmpty, "every load has someone waiting")
 		waiters = []
 		waiting.forEach { $0(snapshot) }
 	}

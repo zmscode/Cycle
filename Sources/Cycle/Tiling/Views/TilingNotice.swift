@@ -20,7 +20,9 @@ struct TilingNotice: View {
 						.font(.callout.weight(.semibold))
 						.padding(.horizontal, 10)
 						.frame(minHeight: 24)
-						.background(.white.opacity(contrast == .increased ? 0.3 : 0.14), in: .capsule)
+						.background(
+							.white.opacity(contrast == .increased ? 0.3 : 0.14), in: .capsule
+						)
 						.contentShape(.capsule)
 				}
 				.buttonStyle(.plain)

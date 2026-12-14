@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The panel: what's been typed along the top (only while filtering) and the windows below, on one sheet of dark glass, like the system's own switcher.
+/// The panel: what's been typed along the top (only while filtering) and the windows below,
+/// on one sheet of dark glass, like the system's own switcher.
 struct SwitcherView: View {
 	let state: SwitcherState
 	let controller: SwitcherController
@@ -30,9 +31,10 @@ struct SwitcherView: View {
 			if let notice = state.tilingNotice {
 				TilingNotice(
 					note: notice, onUndo: { controller.undoTiling() },
-					onHover: { state.isHoldingNotice = $0 })
-					.padding(.bottom, 10)
-					.transition(.move(edge: .bottom).combined(with: .opacity))
+					onHover: { state.isHoldingNotice = $0 }
+				)
+				.padding(.bottom, 10)
+				.transition(.move(edge: .bottom).combined(with: .opacity))
 			}
 		}
 		.animation(Theme.Motion.fade, value: state.tilingNotice)

@@ -5,8 +5,10 @@ import Foundation
 enum LegacyDefaults {
 	static func config() -> CycleConfig {
 		let defaults = UserDefaults.standard
+		assert(defaults.object(forKey: "cycle.config") == nil, "the file was never a default")
 		var config = CycleConfig()
 		func read<T>(_ key: String, into path: WritableKeyPath<CycleConfig, T>) {
+			assert(key.first?.isLowercase ?? false, "UserDefaults keys are camelCase")
 			if let value = defaults.object(forKey: key) as? T { config[keyPath: path] = value }
 		}
 		read("keyboardInitializerModifier", into: \.switcher.modifier)
@@ -20,6 +22,7 @@ enum LegacyDefaults {
 		read("tilingMargin", into: \.tiling.margin)
 		read("tilingMainShare", into: \.tiling.mainShare)
 		read("tilingPresets", into: \.tiling.presets)
+		assert(config.switcher.panelDelay.isFinite, "a delay is a number of seconds")
 		return config
 	}
 }

@@ -57,7 +57,10 @@ struct TilingBoardCard: View {
 		let shown = (drag?.screen.displayUUID ?? currentDisplay) == chip.display
 		let hovered = drag?.hoveredDisplay == chip.display
 		let shape = RoundedRectangle(cornerRadius: 3)
-		return shape
+		assert(chip.number >= 1, "displays are numbered from 1")
+		assert(chip.rect.width > 0, "a display chip has a size")
+		return
+			shape
 			.fill(shown ? Theme.Colors.mark.opacity(0.55) : .white.opacity(0.1))
 			// The shown display has a heavier edge and number, not just a colour.
 			.strokeBorder(
@@ -97,33 +100,39 @@ struct TilingBoardCard: View {
 				? "\(count) windows" : "\(count) windows · \(action)")
 			: action
 		let displaced = drag.displaced
+		assert(displaced >= 0, "a count of windows")
 		if displaced > 0 { text += " · \(displaced) left untiled" }
 		if drag.rotatesSlots { text += " · scroll to rotate" }
+		assert(!text.isEmpty || drag.windowIDs.count == 1, "several windows are counted")
 		return text
 	}
 
 	/// Where the drop goes, in words.
 	private var action: String {
-		switch drag?.target {
-		case nil where drag?.untiles == true: "Remove from layout"
-		case nil where drag?.hoveredDisplay != nil:
-			displayName(drag?.hoveredDisplay) ?? "Another display"
-		case nil: drag.map { name(of: $0.windowID) } ?? ""
-		case .fill?: "Fill the screen"
-		case .edge(.left)?: "Full height on the left"
-		case .edge(.right)?: "Full height on the right"
-		case .edge(.top)?: "Full width along the top"
-		case .edge(.bottom)?: "Full width along the bottom"
-		case .pane(let id, _)? where TilingSlot.isPlaceholder(id): "Fill this slot"
-		case .pane(let id, .center)?:
-			drag.map { isTiled($0.windowID) && $0.windowIDs.count == 1 } ?? false
-				? "Swap with \(name(of: id))" : "Replace \(name(of: id))"
-		case .pane(let id, .left)?: "Left of \(name(of: id))"
-		case .pane(let id, .right)?: "Right of \(name(of: id))"
-		case .pane(let id, .top)?: "Above \(name(of: id))"
-		case .pane(let id, .bottom)?: "Below \(name(of: id))"
-		case .preset(let preset, _)?: preset.title
-		}
+		let action: String =
+			switch drag?.target {
+			case nil where drag?.untiles == true: "Remove from layout"
+			case nil where drag?.hoveredDisplay != nil:
+				displayName(drag?.hoveredDisplay) ?? "Another display"
+			case nil: drag.map { name(of: $0.windowID) } ?? ""
+			case .fill?: "Fill the screen"
+			case .edge(.left)?: "Full height on the left"
+			case .edge(.right)?: "Full height on the right"
+			case .edge(.top)?: "Full width along the top"
+			case .edge(.bottom)?: "Full width along the bottom"
+			case .pane(let id, _)? where TilingSlot.isPlaceholder(id): "Fill this slot"
+			case .pane(let id, .center)?:
+				drag.map { isTiled($0.windowID) && $0.windowIDs.count == 1 } ?? false
+					? "Swap with \(name(of: id))" : "Replace \(name(of: id))"
+			case .pane(let id, .left)?: "Left of \(name(of: id))"
+			case .pane(let id, .right)?: "Right of \(name(of: id))"
+			case .pane(let id, .top)?: "Above \(name(of: id))"
+			case .pane(let id, .bottom)?: "Below \(name(of: id))"
+			case .preset(let preset, _)?: preset.title
+			}
+		assert(drag != nil || action.isEmpty, "only a drag has an action")
+		assert(drag?.target == nil || !action.isEmpty, "every target is described")
+		return action
 	}
 
 	private func displayName(_ display: String?) -> String? {
@@ -140,7 +149,9 @@ struct TilingBoardCard: View {
 	}
 
 	private var screen: some View {
-		ZStack(alignment: .topLeading) {
+		assert(board.rect.width >= 0, "the board's size is never negative")
+		assert(drag.map { !$0.windowIDs.isEmpty } ?? true, "a drag carries a window")
+		return ZStack(alignment: .topLeading) {
 			RoundedRectangle(cornerRadius: Theme.Tiling.tileRadius + 2)
 				.fill(.black.opacity(contrast == .increased ? 0.6 : 0.35))
 				.strokeBorder(.white.opacity(contrast == .increased ? 0.5 : 0.12))
@@ -191,6 +202,8 @@ struct TilingBoardCard: View {
 			let old = board.allFrames[id]
 		else { return nil }
 		let dragged = Set(drag.windowIDs)
+		assert(dragged.contains(id), "only a dragged window's place has a stand-in")
+		assert(old.width >= 0, "a frame's size is never negative")
 		return board.frames(of: drag.preview).first { other, frame in
 			!dragged.contains(other) && !TilingSlot.isPlaceholder(other)
 				&& abs(frame.minX - old.minX) < 2 && abs(frame.minY - old.minY) < 2
@@ -216,6 +229,8 @@ struct TilingBoardCard: View {
 
 	private func tile(_ id: CGWindowID, frame: CGRect, role: BoardTileRole) -> some View {
 		let rect = local(board.toBoard(frame))
+		assert(rect.width >= 0, "a tile's size is never negative")
+		assert(TilingSlot.isPlaceholder(id) || id != kCGNullWindowID, "a tile is a window")
 		return Group {
 			if TilingSlot.isPlaceholder(id) {
 				EmptySlot()
@@ -240,14 +255,19 @@ struct TilingBoardCard: View {
 	/// Each lit slot's window number, when several windows are dragged.
 	private func slotNumbers(of preset: TilingPreset, hovered: Int?) -> [Int: Int] {
 		guard hovered != nil, let drag, drag.windowIDs.count > 1 else { return [:] }
-		return drag.slotAssignment.compactMapValues { id in
+		let numbers = drag.slotAssignment.compactMapValues { id in
 			drag.windowIDs.firstIndex(of: id).map { $0 + 1 }
 		}
+		assert(numbers.values.allSatisfy { $0 >= 1 }, "windows are numbered from 1")
+		assert(numbers.count <= drag.windowIDs.count, "one number per dragged window")
+		return numbers
 	}
 
 	private func chipView(_ chip: PresetChip) -> some View {
 		let slot: Int? =
 			if case .preset(chip.preset, let slot)? = drag?.target { slot } else { nil }
+		assert(chip.rect.width > 0, "a preset chip has a size")
+		assert(placement.chips.contains { $0.id == chip.id }, "the chip is on this board")
 		return VStack(spacing: 4) {
 			PresetThumbnail(
 				preset: chip.preset, mainShare: board.mainShare,

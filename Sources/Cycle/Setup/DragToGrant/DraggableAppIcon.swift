@@ -18,6 +18,8 @@ struct DraggableAppIcon: NSViewRepresentable {
 	}
 
 	func makeNSView(context: Context) -> DragSourceView {
+		precondition(appURL.isFileURL, "the drag carries the app on disk")
+		assert(size > 0, "the icon has a size")
 		let view = DragSourceView()
 		view.appURL = appURL
 		view.iconSize = size
@@ -44,6 +46,8 @@ struct DraggableAppIcon: NSViewRepresentable {
 
 		override func draw(_ dirtyRect: NSRect) {
 			let side = min(bounds.width, bounds.height)
+			assert(side >= 0, "a view's bounds are never negative")
+			assert(appURL != nil, "the icon is set before it's drawn")
 			icon.draw(
 				in: NSRect(
 					x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side,
@@ -61,8 +65,10 @@ struct DraggableAppIcon: NSViewRepresentable {
 				event.locationInWindow.y - down.locationInWindow.y)
 			guard distance > 3 else { return }
 			mouseDownEvent = nil
+			assert(appURL.isFileURL, "System Settings takes a file URL")
 			let item = NSDraggingItem(pasteboardWriter: appURL as NSURL)
 			let side = min(bounds.width, bounds.height)
+			assert(side > 0, "only a visible icon is dragged")
 			item.setDraggingFrame(
 				NSRect(
 					x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side,

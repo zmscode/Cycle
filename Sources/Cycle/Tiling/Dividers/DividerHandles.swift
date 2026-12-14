@@ -1,14 +1,20 @@
 import AppKit
 import RiftCore
 
+/// Hears drags and double-clicks on any of a set's grips.
+@MainActor
+protocol DividerHandlesDelegate: AnyObject {
+	func dividerBegan(_ item: DividerHandleItem, at pointer: CGPoint)
+	func dividerMoved(to pointer: CGPoint)
+	func dividerEnded()
+	func dividerReset(_ item: DividerHandleItem)
+}
+
 /// A set of divider grips, one window each, kept in step with a list of items: grips are
 /// reused by split, moved, and closed when their split goes.
 @MainActor
 final class DividerHandles {
-	var onBegin: ((DividerHandleItem, CGPoint) -> Void)?
-	var onMove: ((CGPoint) -> Void)?
-	var onEnd: (() -> Void)?
-	var onReset: ((DividerHandleItem) -> Void)?
+	weak var delegate: (any DividerHandlesDelegate)?
 
 	private let style: DividerHandleStyle
 	private var panels: [UUID: DividerHandlePanel] = [:]
@@ -27,6 +33,7 @@ final class DividerHandles {
 			panels[id] = nil
 			items[id] = nil
 		}
+		assert(keep.count == newItems.count, "each split has one grip")
 		for item in newItems {
 			let panel = panels[item.splitID] ?? makePanel()
 			panels[item.splitID] = panel
@@ -39,6 +46,7 @@ final class DividerHandles {
 				panel.orderFrontRegardless()
 			}
 		}
+		assert(panels.count == items.count, "every grip has its item")
 	}
 
 	func hideAll() {
@@ -47,21 +55,27 @@ final class DividerHandles {
 
 	private func makePanel() -> DividerHandlePanel {
 		let panel = DividerHandlePanel(style: style)
-		let handle = panel.handle
-		handle.onBegin = { [weak self, weak panel] pointer in
-			guard let self, let panel, let item = self.item(for: panel) else { return }
-			self.onBegin?(item, pointer)
-		}
-		handle.onMove = { [weak self] pointer in self?.onMove?(pointer) }
-		handle.onEnd = { [weak self] in self?.onEnd?() }
-		handle.onReset = { [weak self, weak panel] in
-			guard let self, let panel, let item = self.item(for: panel) else { return }
-			self.onReset?(item)
-		}
+		panel.handle.owner = self
 		return panel
 	}
 
-	private func item(for panel: DividerHandlePanel) -> DividerHandleItem? {
-		panels.first { $0.value === panel }.flatMap { items[$0.key] }
+	private func item(for grip: DividerHandleView) -> DividerHandleItem? {
+		panels.first { $0.value.handle === grip }.flatMap { items[$0.key] }
+	}
+}
+
+extension DividerHandles: DividerGripOwner {
+	func gripBegan(_ grip: DividerHandleView, at pointer: CGPoint) {
+		guard let item = item(for: grip) else { return }
+		delegate?.dividerBegan(item, at: pointer)
+	}
+
+	func gripMoved(to pointer: CGPoint) { delegate?.dividerMoved(to: pointer) }
+
+	func gripEnded() { delegate?.dividerEnded() }
+
+	func gripReset(_ grip: DividerHandleView) {
+		guard let item = item(for: grip) else { return }
+		delegate?.dividerReset(item)
 	}
 }

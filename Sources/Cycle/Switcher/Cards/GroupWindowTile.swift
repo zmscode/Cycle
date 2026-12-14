@@ -54,7 +54,7 @@ struct GroupWindowTile: View {
 		}
 		.animation(reduceMotion ? nil : Theme.Motion.fade, value: isHovering)
 		.contentShape(plate)
-		.onHover(perform: hoverChanged)
+		.onHover(perform: hoverChanged(isInside:))
 		.onTapGesture(perform: select)
 		.accessibilityElement(children: .contain)
 		.accessibilityLabel("\(window.appName), \(window.displayTitle)")
@@ -66,7 +66,7 @@ struct GroupWindowTile: View {
 		controller.perform(action, on: window.id)
 	}
 
-	private func hoverChanged(_ inside: Bool) {
+	private func hoverChanged(isInside inside: Bool) {
 		isHovering = inside
 		if inside { controller.hover(window.id) } else { controller.hoverEnded(window.id) }
 	}

@@ -5,12 +5,14 @@ import ApplicationServices
 /// bring the process (and its Space) forward with the right key window, then AXRaise.
 enum WindowActions {
 	static func focus(_ window: SwitcherWindow) {
+		precondition(window.pid > 0, "only a running app is focused")
 		guard let app = window.app else { return }
 		if window.isWindowless {
 			app.unhide()
 			app.activate()
 			return
 		}
+		assert(window.id != kCGNullWindowID, "a window with a picture has an ID")
 		if app.isHidden { app.unhide() }
 		if window.isMinimized, let ax = window.axElement {
 			AXUIElementSetAttributeValue(ax, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
@@ -27,6 +29,8 @@ enum WindowActions {
 	}
 
 	static func close(_ window: SwitcherWindow) {
+		precondition(!window.isWindowless, "a windowless app has no window to close")
+		assert(window.id != kCGNullWindowID, "a window has an ID")
 		guard let ax = window.axElement,
 			let button: AXUIElement = ax.attribute(kAXCloseButtonAttribute)
 		else { return }
@@ -34,6 +38,8 @@ enum WindowActions {
 	}
 
 	static func toggleMinimize(_ window: SwitcherWindow) {
+		precondition(!window.isWindowless, "a windowless app has no window to minimize")
+		assert(window.id != kCGNullWindowID, "a window has an ID")
 		guard let ax = window.axElement else { return }
 		AXUIElementSetAttributeValue(
 			ax, kAXMinimizedAttribute as CFString,
@@ -41,6 +47,8 @@ enum WindowActions {
 	}
 
 	static func toggleFullScreen(_ window: SwitcherWindow) {
+		precondition(!window.isWindowless, "a windowless app has no window to fill the screen")
+		assert(window.id != kCGNullWindowID, "a window has an ID")
 		guard let ax = window.axElement else { return }
 		let isFull: Bool = ax.attribute("AXFullScreen") ?? false
 		AXUIElementSetAttributeValue(

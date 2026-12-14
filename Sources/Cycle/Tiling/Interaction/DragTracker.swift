@@ -1,22 +1,28 @@
 import AppKit
 
+/// Hears about presses, right-clicks and drags in the switcher panel.
+@MainActor
+protocol DragTrackerDelegate: AnyObject {
+	/// The card under the pointer when the button went down, if it can be dragged.
+	func dragCandidate() -> CGWindowID?
+	/// Whether an event belongs to the switcher panel (not settings or the gear).
+	func isSwitcherWindow(_ window: NSWindow?) -> Bool
+	/// A new press: forget any click a previous drag left to be ignored.
+	func pressed()
+	/// A right-click on the switcher panel.
+	func rightClicked(_ event: NSEvent)
+	func dragBegan(_ id: CGWindowID)
+	func dragMoved(to location: CGPoint)
+	func dragEnded()
+}
+
 /// Watches the mouse in the switcher panel for a card being picked up: held for a moment,
 /// or pressed and moved. Once picked up it reports every movement and the release. The
 /// events still reach the cards, so a quick click keeps switching windows; the controller
 /// ignores the click that ends a drag.
 @MainActor
 final class DragTracker {
-	/// The card under the pointer when the button went down, if it can be dragged.
-	var pickUpCandidate: () -> CGWindowID? = { nil }
-	/// Whether an event belongs to the switcher panel (not settings or the gear).
-	var isSwitcherWindow: (NSWindow?) -> Bool = { _ in false }
-	var onBegin: (CGWindowID) -> Void = { _ in }
-	var onMove: (CGPoint) -> Void = { _ in }
-	var onEnd: () -> Void = {}
-	/// A right-click on the switcher panel.
-	var onRightClick: (NSEvent) -> Void = { _ in }
-	/// A new press: forget any click a previous drag left to be ignored.
-	var onPress: () -> Void = {}
+	weak var delegate: (any DragTrackerDelegate)?
 
 	private var monitor: Any?
 	private var pressed: (id: CGWindowID, location: CGPoint)?
@@ -25,12 +31,14 @@ final class DragTracker {
 
 	func start() {
 		guard monitor == nil else { return }
+		assert(delegate != nil, "someone hears the drags")
 		monitor = NSEvent.addLocalMonitorForEvents(matching: [
 			.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown,
 		]) { [weak self] event in
 			MainActor.assumeIsolated { self?.handle(event) }
 			return event
 		}
+		assert(monitor != nil, "the monitor is running")
 	}
 
 	func stop() {
@@ -45,18 +53,24 @@ final class DragTracker {
 		holdWork = nil
 		pressed = nil
 		isDragging = false
+		assert(pressed == nil, "no press is held")
+		assert(holdWork == nil, "no hold is pending")
 	}
 
 	private func handle(_ event: NSEvent) {
+		guard let delegate else { return }
 		let location = NSEvent.mouseLocation
+		assert(monitor != nil, "events arrive only while tracking")
 		switch event.type {
 		case .rightMouseDown:
-			if !isDragging, isSwitcherWindow(event.window) { onRightClick(event) }
+			if !isDragging, delegate.isSwitcherWindow(event.window) { delegate.rightClicked(event) }
 		case .leftMouseDown:
 			reset()
-			onPress()
-			guard isSwitcherWindow(event.window), let id = pickUpCandidate() else { return }
+			delegate.pressed()
+			guard delegate.isSwitcherWindow(event.window), let id = delegate.dragCandidate()
+			else { return }
 			pressed = (id, location)
+			assert(!isDragging, "a press starts before any drag")
 			let work = DispatchWorkItem { [weak self] in
 				MainActor.assumeIsolated { self?.begin(at: location) }
 			}
@@ -64,7 +78,7 @@ final class DragTracker {
 			DispatchQueue.main.asyncAfter(deadline: .now() + Theme.Tiling.holdDelay, execute: work)
 		case .leftMouseDragged:
 			if isDragging {
-				onMove(location)
+				delegate.dragMoved(to: location)
 			} else if let pressed,
 				hypot(location.x - pressed.location.x, location.y - pressed.location.y)
 					> Theme.Tiling.dragThreshold
@@ -74,7 +88,7 @@ final class DragTracker {
 		case .leftMouseUp:
 			let wasDragging = isDragging
 			reset()
-			if wasDragging { onEnd() }
+			if wasDragging { delegate.dragEnded() }
 		default:
 			break
 		}
@@ -85,7 +99,9 @@ final class DragTracker {
 		holdWork?.cancel()
 		holdWork = nil
 		isDragging = true
-		onBegin(pressed.id)
-		onMove(location)
+		assert(holdWork == nil, "the hold is over once dragging")
+		delegate?.dragBegan(pressed.id)
+		delegate?.dragMoved(to: location)
+		assert(isDragging || self.pressed == nil, "a drag runs until reset")
 	}
 }

@@ -38,6 +38,7 @@ struct SwitcherLayout {
 	static func metrics(
 		for windows: [SwitcherWindow], style: SwitcherStyle, maxSize: CGSize, showsSearchBar: Bool
 	) -> SwitcherLayout {
+		precondition(maxSize.width > 0, "the switcher has room on screen")
 		let header = showsSearchBar ? Theme.Panel.searchHeight : Theme.Panel.compactHeaderHeight
 		let maxBody = CGSize(width: maxSize.width, height: maxSize.height - header)
 		var layout: SwitcherLayout
@@ -47,6 +48,7 @@ struct SwitcherLayout {
 		case .grouped: layout = grouped(windows, maxBody: maxBody)
 		}
 		layout.headerHeight = header
+		assert(layout.style == style, "the layout is the style asked for")
 		return layout
 	}
 
@@ -93,6 +95,8 @@ struct SwitcherLayout {
 			let box = rowBox(row, thumbs: thumbs)
 			for index in row where heights.indices.contains(index) { heights[index] = box }
 		}
+		assert(heights.count == thumbs.count, "one height per window")
+		assert(heights.allSatisfy { $0 >= 0 }, "a height is never negative")
 		return heights
 	}
 
@@ -103,9 +107,12 @@ struct SwitcherLayout {
 		guard !window.isWindowless, window.bounds.width > 0, window.bounds.height > 0 else {
 			return 1.3
 		}
-		return min(
+		let aspect = min(
 			max(window.bounds.width / window.bounds.height, Theme.Card.minAspect),
 			Theme.Card.maxAspect)
+		assert(aspect >= Theme.Card.minAspect, "very tall windows stay legible")
+		assert(aspect <= Theme.Card.maxAspect, "very wide windows stay legible")
+		return aspect
 	}
 
 	/// The largest size with `aspect` that fits in `box`.
@@ -137,6 +144,7 @@ struct SwitcherLayout {
 				Array(repeating: slot, count: windows.count)
 			)
 		}
+		precondition(boxHeight >= 0, "a preview area is never negative")
 		let areas = windows.map { $0.isWindowless ? 0 : $0.bounds.width * $0.bounds.height }
 		let largest = max(areas.max() ?? 0, 1)
 		let box = CGSize(width: boxHeight * Theme.Card.boxAspect, height: boxHeight)
@@ -153,12 +161,16 @@ struct SwitcherLayout {
 			thumbs.append(size)
 			slots.append(max(size.width, Theme.Card.minSlotWidth))
 		}
+		assert(thumbs.count == windows.count, "one preview per window")
+		assert(zip(thumbs, slots).allSatisfy { $0.width <= $1 }, "each preview fits its slot")
 		return (thumbs, slots)
 	}
 
 	// MARK: Grid
 
 	private static func grid(_ windows: [SwitcherWindow], maxBody: CGSize) -> SwitcherLayout {
+		assert(Theme.Card.minThumbHeight <= Theme.Card.maxThumbHeight, "the shrink loop runs")
+		assert(maxBody.width > 0, "the grid has room")
 		// Shrink previews until everything fits, but never below a readable size.
 		for height in stride(
 			from: Theme.Card.maxThumbHeight, through: Theme.Card.minThumbHeight, by: -6)
@@ -178,12 +190,14 @@ struct SwitcherLayout {
 		let (thumbs, slots) = previewSizes(windows, boxHeight: boxHeight)
 		let cardWidths = slots.map { $0 + Theme.Card.inset * 2 }
 		let rows = flow(cardWidths, spacing: spacing, available: maxBody.width - padding * 2)
+		assert(rows.joined().count == windows.count, "every window is placed once")
 		let widest = rows.map { rowWidth($0.map { cardWidths[$0] }, spacing: spacing) }.max() ?? 0
 		let width = max(widest + padding * 2, Theme.Panel.minWidth)
 		let rowHeights = rows.map { cardHeight(box: rowBox($0, thumbs: thumbs)) }
 		var height =
 			rowHeights.reduce(0, +) + CGFloat(max(rows.count - 1, 0)) * spacing + padding * 2
 		if scrolls { height = min(height, maxBody.height) }
+		assert(!scrolls || height <= maxBody.height, "a scrolling grid fits the screen")
 		var layout = SwitcherLayout(
 			style: .grid, rows: rows, groupRows: [], thumbs: thumbs, slots: slots,
 			boxHeight: boxHeight,
@@ -209,6 +223,8 @@ struct SwitcherLayout {
 			}
 		}
 		if !current.isEmpty { rows.append(current) }
+		assert(Array(rows.joined()) == Array(widths.indices), "every item is placed once, in order")
+		assert(rows.allSatisfy { !$0.isEmpty }, "no row is empty")
 		return rows
 	}
 
@@ -219,6 +235,7 @@ struct SwitcherLayout {
 	// MARK: List
 
 	private static func list(count: Int, maxBody: CGSize) -> SwitcherLayout {
+		precondition(count >= 0, "a count of windows")
 		let rowsHeight = CGFloat(count) * Theme.List.rowHeight + Theme.Panel.padding * 2
 		let maxRows =
 			CGFloat(Theme.List.maxVisibleRows) * Theme.List.rowHeight + Theme.Panel.padding * 2
@@ -227,6 +244,7 @@ struct SwitcherLayout {
 		// The pane's preview box; each window's shape is fitted into it when shown.
 		let boxWidth = Theme.List.previewWidth - Theme.Panel.padding * 2
 		let box = CGSize(width: boxWidth, height: min(boxWidth, height - Theme.List.previewChrome))
+		assert(box.width > 0, "the preview pane has room")
 		return SwitcherLayout(
 			style: .list, rows: [], groupRows: [], thumbs: [], slots: [], boxHeight: 0,
 			previewBox: box, bodySize: CGSize(width: width, height: height),
@@ -237,6 +255,8 @@ struct SwitcherLayout {
 
 	private static func grouped(_ windows: [SwitcherWindow], maxBody: CGSize) -> SwitcherLayout {
 		let groups = WindowGroup.groups(for: windows)
+		assert(groups.count <= windows.count, "no group is empty")
+		assert(Theme.Group.minThumbHeight <= Theme.Group.maxThumbHeight, "the shrink loop runs")
 		for height in stride(
 			from: Theme.Group.maxThumbHeight, through: Theme.Group.minThumbHeight, by: -6)
 		{
@@ -264,19 +284,25 @@ struct SwitcherLayout {
 	}
 
 	static func groupHeight(box: CGFloat) -> CGFloat {
+		precondition(box >= 0, "a preview area is never negative")
 		// No picture (previews off): no gap between it and the title either.
 		let picture = box > 0 ? box + Theme.Card.labelGap : 0
-		return Theme.Group.padding + Theme.Group.headerHeight + Theme.Group.headerGap
+		let height =
+			Theme.Group.padding + Theme.Group.headerHeight + Theme.Group.headerGap
 			+ Theme.Card.inset + picture + Theme.Group.labelHeight
 			+ Theme.Card.inset + Theme.Group.padding
+		assert(height > box, "a group is taller than its pictures")
+		return height
 	}
 
 	static func groupWidth(_ group: WindowGroup, slots: [CGFloat]) -> CGFloat {
 		let tiles = group.indices.map {
 			(slots.indices.contains($0) ? slots[$0] : 0) + Theme.Card.inset * 2
 		}
-		return max(rowWidth(tiles, spacing: Theme.Group.tileSpacing), Theme.Group.minWidth) + Theme
-			.Group.padding * 2
+		let inner = max(rowWidth(tiles, spacing: Theme.Group.tileSpacing), Theme.Group.minWidth)
+		assert(tiles.count == group.indices.count, "one tile per window")
+		assert(inner >= Theme.Group.minWidth, "a group is never too narrow for its name")
+		return inner + Theme.Group.padding * 2
 	}
 
 	private static func buildGrouped(
@@ -290,6 +316,7 @@ struct SwitcherLayout {
 		let rows = flow(widths, spacing: spacing, available: maxBody.width - padding * 2).map {
 			$0.map { groups[$0] }
 		}
+		assert(rows.joined().count == groups.count, "every group is placed once")
 		let widest =
 			rows.map { rowWidth($0.map { groupWidth($0, slots: slots) }, spacing: spacing) }.max()
 			?? 0
@@ -300,6 +327,7 @@ struct SwitcherLayout {
 		var height =
 			rowHeights.reduce(0, +) + CGFloat(max(rows.count - 1, 0)) * spacing + padding * 2
 		if scrolls { height = min(height, maxBody.height) }
+		assert(!scrolls || height <= maxBody.height, "a scrolling layout fits the screen")
 		var layout = SwitcherLayout(
 			style: .grouped, rows: [], groupRows: rows, thumbs: thumbs, slots: slots,
 			boxHeight: boxHeight,
@@ -313,6 +341,15 @@ struct SwitcherLayout {
 	/// Every window as it's drawn: one array per visual row, left to right, with each
 	/// card's horizontal centre so up and down can land on the nearest card.
 	func navigationRows(windowCount: Int) -> [[NavigationStop]] {
+		precondition(windowCount >= 0, "a count of windows")
+		let stops = stopRows(windowCount: windowCount)
+		assert(stops.allSatisfy { !$0.isEmpty }, "no row is empty")
+		return stops
+	}
+
+	private func stopRows(windowCount: Int) -> [[NavigationStop]] {
+		assert(style == .grid || rows.isEmpty, "only a grid has card rows")
+		assert(style == .grouped || groupRows.isEmpty, "only grouped has group rows")
 		switch style {
 		case .grid:
 			return rows.map { row in

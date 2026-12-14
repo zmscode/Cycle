@@ -39,5 +39,7 @@ struct SwitcherConfig: Codable, Equatable {
 		haptics = container.value(.haptics, default: defaults.haptics)
 		showPreviews = container.value(.showPreviews, default: defaults.showPreviews)
 		showMenuBarIcon = container.value(.showMenuBarIcon, default: defaults.showMenuBarIcon)
+		assert(panelDelay.isFinite, "JSON has no infinite numbers")
+		assert(container.contains(.modifier) || modifier == defaults.modifier, "missing is default")
 	}
 }

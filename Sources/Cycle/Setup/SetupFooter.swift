@@ -26,7 +26,9 @@ struct SetupFooter: View {
 			// an entry left from an older build shows as on but doesn't count.
 			Label {
 				Text(
-					"Already on in the list but not ticked here? Remove Cycle with −, then drag it in again. On macOS 27, Accessibility is called Device Control and Data Access."
+					"Already on in the list but not ticked here? Remove Cycle with −, then "
+						+ "drag it in again. On macOS 27, Accessibility is called Device Control "
+						+ "and Data Access."
 				)
 				.fixedSize(horizontal: false, vertical: true)
 			} icon: {

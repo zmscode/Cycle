@@ -82,8 +82,10 @@ struct WindowDrag {
 	var displaced: Int {
 		guard let preview else { return 0 }
 		let kept = Set(preview.paneIDs)
-		return (board.layout?.paneIDs ?? []).filter {
-			!TilingSlot.isPlaceholder($0) && !kept.contains($0)
-		}.count
+		let tiled = (board.layout?.paneIDs ?? []).filter { !TilingSlot.isPlaceholder($0) }
+		let left = tiled.filter { !kept.contains($0) }.count
+		assert(left <= tiled.count, "only tiled windows can be left out")
+		assert(!kept.isEmpty, "a preview tiles at least one window")
+		return left
 	}
 }

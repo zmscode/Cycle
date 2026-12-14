@@ -7,8 +7,8 @@ import CoreGraphics
 /// kCGEventTapOptionDefault, mask, …)` at 0x1003c7164. Being at the head of the session
 /// stream lets it swallow ⌘Tab before the Dock's built-in switcher sees it.
 final class KeyboardTap {
-	/// Return true to consume the event.
-	var handler: ((CGEventType, CGEvent) -> Bool)?
+	/// Gets every event of interest; the tap runs on the main run loop.
+	weak var delegate: (any KeyboardTapDelegate)?
 
 	private var tap: CFMachPort?
 	private var source: CFRunLoopSource?
@@ -18,6 +18,7 @@ final class KeyboardTap {
 	@discardableResult
 	func start() -> Bool {
 		guard tap == nil else { return true }
+		assert(source == nil, "a run loop source only exists with its tap")
 		let mask: CGEventMask =
 			(1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
 			| (1 << CGEventType.flagsChanged.rawValue)
@@ -33,7 +34,8 @@ final class KeyboardTap {
 				if let tap = me.tap { CGEvent.tapEnable(tap: tap, enable: true) }
 				return Unmanaged.passUnretained(event)
 			}
-			if me.handler?(type, event) == true { return nil }
+			let consumed = MainActor.assumeIsolated { me.delegate?.handle(type, event) ?? false }
+			if consumed { return nil }
 			return Unmanaged.passUnretained(event)
 		}
 		guard
@@ -50,10 +52,12 @@ final class KeyboardTap {
 		source = CFMachPortCreateRunLoopSource(nil, tap, 0)
 		CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
 		CGEvent.tapEnable(tap: tap, enable: true)
+		assert(source != nil, "the tap is on the main run loop")
 		return true
 	}
 
 	func stop() {
+		assert(tap != nil || source == nil, "a run loop source only exists with its tap")
 		if let tap {
 			CGEvent.tapEnable(tap: tap, enable: false)
 			CFMachPortInvalidate(tap)
@@ -61,5 +65,12 @@ final class KeyboardTap {
 		if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
 		tap = nil
 		source = nil
+		assert(!isRunning, "a stopped tap sees nothing")
 	}
+}
+
+/// Decides what happens to each event the tap sees: returns true to consume it.
+@MainActor
+protocol KeyboardTapDelegate: AnyObject {
+	func handle(_ type: CGEventType, _ event: CGEvent) -> Bool
 }

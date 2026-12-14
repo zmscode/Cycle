@@ -29,6 +29,8 @@ struct SystemSettingsWindow {
 				x: cg.minX, y: primaryHeight - cg.maxY, width: cg.width, height: cg.height)
 			return SystemSettingsWindow(windowNumber: id, frame: frame)
 		}
+		assert(candidates.allSatisfy { $0.windowNumber != kCGNullWindowID }, "real windows only")
+		assert(candidates.allSatisfy { $0.frame.width > 300 }, "small panels are skipped")
 		// Front-to-back order: the first is the one the user sees.
 		return candidates.first
 	}

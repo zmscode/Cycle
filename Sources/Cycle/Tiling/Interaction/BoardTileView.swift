@@ -22,11 +22,13 @@ final class BoardTileView: NSView {
 	override func updateTrackingAreas() {
 		super.updateTrackingAreas()
 		trackingAreas.forEach(removeTrackingArea)
+		assert(trackingAreas.isEmpty, "old tracking areas are gone")
 		addTrackingArea(
 			NSTrackingArea(
 				rect: bounds,
 				options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
 				owner: self))
+		assert(trackingAreas.count == 1, "one area tracks the whole board")
 	}
 
 	override func mouseMoved(with event: NSEvent) {
@@ -46,6 +48,8 @@ final class BoardTileView: NSView {
 
 	override func mouseDragged(with event: NSEvent) {
 		let location = NSEvent.mouseLocation
+		assert(Theme.Tiling.dragThreshold > 0, "a press needs to move to become a drag")
+		assert(!isDragging || pressed != nil, "a drag comes from a press")
 		if isDragging {
 			onMove?(location)
 		} else if let pressed,
@@ -61,8 +65,10 @@ final class BoardTileView: NSView {
 
 	override func mouseUp(with event: NSEvent) {
 		let wasDragging = isDragging
+		assert(!wasDragging || pressed != nil, "a drag comes from a press")
 		pressed = nil
 		isDragging = false
+		assert(pressed == nil, "the press is over")
 		if wasDragging {
 			onEnd?()
 			NSCursor.arrow.set()

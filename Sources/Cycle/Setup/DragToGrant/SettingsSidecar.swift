@@ -9,11 +9,14 @@ final class SettingsSidecar {
 	private var lastSettingsFrame: CGRect?
 
 	func follow(with window: NSWindow) {
+		precondition(!window.isReleasedWhenClosed, "a weakly held window must outlive closing")
 		follower = window
 		guard timer == nil else { return }
+		// The window server sends no event when another app's window moves; poll instead.
 		timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
 			MainActor.assumeIsolated { self?.tick() }
 		}
+		assert(timer?.isValid ?? false, "the window follows Settings until stopped")
 	}
 
 	func stop() {
@@ -33,7 +36,9 @@ final class SettingsSidecar {
 
 		let gap: CGFloat = 14
 		let size = follower.frame.size
-		let screen = NSScreen.screens.first { $0.frame.intersects(settings.frame) } ?? NSScreen.main
+		assert(size.width > 0, "a visible window has a size")
+		let screen =
+			NSScreen.screens.first { $0.frame.intersects(settings.frame) } ?? NSScreen.main
 		let visible = screen?.visibleFrame ?? .infinite
 		var origin = CGPoint(x: settings.frame.maxX + gap, y: settings.frame.maxY - size.height)
 		if origin.x + size.width > visible.maxX {
@@ -41,6 +46,7 @@ final class SettingsSidecar {
 		}
 		origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
 		origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
+		assert(origin.x + size.width <= visible.maxX, "the window stays on screen")
 		follower.setFrame(CGRect(origin: origin, size: size), display: true, animate: true)
 	}
 }

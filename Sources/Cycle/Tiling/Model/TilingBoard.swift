@@ -22,6 +22,7 @@ struct TilingBoard {
 		layout: RiftLayout<CGWindowID>?, visible: CGRect, placement: BoardPlacement,
 		displayScale: CGFloat
 	) {
+		precondition(displayScale > 0, "a display has pixels")
 		self.layout = layout
 		self.visible = visible
 		self.placement = placement
@@ -31,14 +32,18 @@ struct TilingBoard {
 			dividerThickness: max(Settings.tilingGap, 0),
 			minimumPaneSize: Theme.Tiling.minimumTileSize, displayScale: displayScale)
 		mainShare = Settings.tilingMainShare
+		assert(tileArea.width <= visible.width, "the margin only shrinks the tiling area")
 	}
 
 	/// A board for `screen` that isn't drawn: for working out frames.
 	static func offscreen(on screen: NSScreen, layout: RiftLayout<CGWindowID>?) -> TilingBoard {
-		TilingBoard(
+		let board = TilingBoard(
 			layout: layout, visible: screen.visibleFrameTopLeft,
 			placement: BoardPlacement(card: .zero, screen: .zero, chips: []),
 			displayScale: screen.backingScaleFactor)
+		assert(board.rect.isEmpty, "an offscreen board isn't drawn")
+		assert(board.visible.size == screen.visibleFrame.size, "it pictures the whole screen")
+		return board
 	}
 
 	/// The small copy of the screen, in the overlay's coordinates; it pictures `visible`.
@@ -66,10 +71,13 @@ struct TilingBoard {
 
 	/// A real frame on the board.
 	func toBoard(_ frame: CGRect) -> CGRect {
-		CGRect(
+		assert(scale >= 0, "the board is never mirrored")
+		let board = CGRect(
 			x: rect.minX + (frame.minX - visible.minX) * scale,
 			y: rect.minY + (frame.minY - visible.minY) * scale,
 			width: frame.width * scale, height: frame.height * scale)
+		assert(scale.isFinite, "the board pictures a screen with a width")
+		return board
 	}
 
 	func toScreen(_ point: CGPoint) -> CGPoint {
@@ -79,15 +87,14 @@ struct TilingBoard {
 	}
 
 	/// A preset's slots drawn in `rect` (a chip, or the settings panel's icons).
-	static func chipFrames(_ preset: TilingPreset, in rect: CGRect, mainShare: Double) -> [Int:
-		CGRect]
+	static func chipFrames(_ preset: TilingPreset, in rect: CGRect, mainShare: Double)
+		-> [Int: CGRect]
 	{
-		preset.layout(mainShare: mainShare)
-			.geometry(
-				in: rect,
-				metrics: RiftMetrics(
-					dividerThickness: Theme.Tiling.chipGap, minimumPaneSize: .zero)
-			)
-			.paneFrames
+		let slots = preset.layout(mainShare: mainShare)
+		let metrics = RiftMetrics(dividerThickness: Theme.Tiling.chipGap, minimumPaneSize: .zero)
+		let frames = slots.geometry(in: rect, metrics: metrics).paneFrames
+		assert(frames.count == slots.paneIDs.count, "every slot is drawn")
+		assert(frames.values.allSatisfy { $0.width <= rect.width }, "slots stay in the chip")
+		return frames
 	}
 }

@@ -69,6 +69,9 @@ struct PresetCanvas: View {
 			abs(a.value.minY - b.value.minY) > 1
 				? a.value.minY < b.value.minY : a.value.minX < b.value.minX
 		}
-		return Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1.key, $0 + 1) })
+		assert(order.count == frames.count, "sorting keeps every slot")
+		let numbers = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1.key, $0 + 1) })
+		assert(numbers.values.allSatisfy { $0 >= 1 }, "slots are numbered from 1")
+		return numbers
 	}
 }

@@ -14,10 +14,15 @@ import RiftCore
 ///   the space meanwhile (an empty slot with gap filling off), and it's bound again when a
 ///   matching window turns up.
 @MainActor
+protocol TilingStoreObserver: AnyObject {
+	/// `remembered` changed: time to save it.
+	func rememberedChanged()
+}
+
+@MainActor
 final class TilingStore {
 	private(set) var remembered: [String: RiftLayout<RememberedSlot>]
-	/// Called whenever `remembered` changes, to save it.
-	var onChange: (() -> Void)?
+	weak var observer: (any TilingStoreObserver)?
 
 	private var bindings: [RememberedWindow: CGWindowID] = [:]
 	private var identities: [CGWindowID: RememberedWindow] = [:]
@@ -37,23 +42,41 @@ final class TilingStore {
 
 	/// Whether any remembered window is waiting for its app to come back.
 	var hasAwayWindows: Bool {
-		remembered.values.contains { tree in
+		assert(isBound, "bindings and identities agree")
+		let away = remembered.values.contains { tree in
 			tree.paneIDs.contains { slot in
 				if case .window(let window) = slot { bindings[window] == nil } else { false }
 			}
 		}
+		assert(away || bindings.count >= rememberedWindowCount, "no away windows: all bound")
+		return away
+	}
+
+	/// Every window in a remembered layout, bound or away.
+	private var rememberedWindowCount: Int {
+		remembered.values.flatMap(\.paneIDs).filter { if case .window = $0 { true } else { false } }
+			.count
+	}
+
+	/// `bindings` and `identities` are each other's inverse, with a process for each window.
+	private var isBound: Bool {
+		bindings.count == identities.count && pids.count == identities.count
+			&& identities.allSatisfy { bindings[$0.value] == $0.key }
 	}
 
 	/// The app a tiled window belongs to.
 	func pid(of id: CGWindowID) -> pid_t? { pids[id] }
 
 	func isAway(bundleID: String) -> Bool {
-		remembered.values.contains { tree in
+		assert(!bundleID.isEmpty, "an app has a bundle ID")
+		let away = remembered.values.contains { tree in
 			tree.paneIDs.contains { slot in
 				guard case .window(let window) = slot else { return false }
 				return window.bundleID == bundleID && bindings[window] == nil
 			}
 		}
+		assert(!away || hasAwayWindows, "an away app's windows are away")
+		return away
 	}
 
 	// MARK: Reading
@@ -64,7 +87,9 @@ final class TilingStore {
 	func layout(for display: String, windows: [SwitcherWindow] = [])
 		-> RiftLayout<CGWindowID>?
 	{
+		assert(!display.isEmpty, "a display has an ID")
 		forgetMoved(windows)
+		assert(isBound, "bindings and identities agree")
 		return live(display)
 	}
 
@@ -82,12 +107,16 @@ final class TilingStore {
 				tree = tree.replacing(.pane(slot)) { _ in .pane(empty) } ?? tree
 			}
 		}
-		return tree.mapPanes { slot in
+		let layout = tree.mapPanes { slot in
 			switch slot {
 			case .window(let window): bindings[window] ?? TilingSlot.placeholder(0)
 			case .empty(let number): TilingSlot.placeholder(number)
 			}
 		}
+		let windows = layout.paneIDs.filter { !TilingSlot.isPlaceholder($0) }
+		assert(windows.allSatisfy { identities[$0] != nil }, "every live window is bound")
+		assert(Set(windows).count == windows.count, "a window is in a layout once")
+		return layout
 	}
 
 	// MARK: Changing
@@ -100,6 +129,7 @@ final class TilingStore {
 		_ layout: RiftLayout<CGWindowID>, for display: String, windows: [SwitcherWindow]
 	) -> Set<String> {
 		var left: Set<String> = []
+		assert(!display.isEmpty, "a display has an ID")
 		let byID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 		let ids = Set(layout.paneIDs.filter { !TilingSlot.isPlaceholder($0) })
 		for id in ids where identities[id] == nil {
@@ -127,7 +157,9 @@ final class TilingStore {
 			return identities[id].map(RememberedSlot.window)
 				?? .window(RememberedWindow(windowID: id, bundleID: "", title: ""))
 		}
-		onChange?()
+		assert(!left.contains(display), "the display saved isn't one left behind")
+		assert(isBound, "bindings and identities agree")
+		observer?.rememberedChanged()
 		return left
 	}
 
@@ -145,9 +177,11 @@ final class TilingStore {
 	func forget(_ id: CGWindowID) -> String? {
 		guard let identity = identities[id] else { return nil }
 		unbind(id)
+		assert(bindings[identity] == nil, "the window is let go")
 		for (display, tree) in remembered where tree.contains(.window(identity)) {
 			remembered[display] = tree.removingProportionally(.window(identity))
-			onChange?()
+			assert(remembered[display]?.contains(.window(identity)) != true, "it's gone")
+			observer?.rememberedChanged()
 			return display
 		}
 		return nil
@@ -170,12 +204,16 @@ final class TilingStore {
 	) {
 		remembered[display] = tree
 		_ = bind(windows)
-		onChange?()
+		assert(remembered[display] == tree, "the tree is put back as it was")
+		assert(isBound, "bindings and identities agree")
+		observer?.rememberedChanged()
 	}
 
 	/// A tiled window closed. Returns its display, whose layout changed.
 	func windowClosed(_ id: CGWindowID) -> String? {
 		guard let identity = identities[id] else { return nil }
+		assert(bindings[identity] == id, "the window is bound to its identity")
+		assert(Self.restoreGrace > 0, "a restored window gets a moment")
 		// Restored moments ago: it wasn't the remembered window after all, which stays away.
 		if let bound = restoredAt[id], Date().timeIntervalSince(bound) < Self.restoreGrace {
 			unbind(id)
@@ -190,7 +228,7 @@ final class TilingStore {
 				let empty = RememberedSlot.empty(slot: Self.freeSlot(in: tree))
 				remembered[display] = tree.replacing(.pane(slot)) { _ in .pane(empty) } ?? tree
 			}
-			onChange?()
+			observer?.rememberedChanged()
 			return display
 		}
 		return nil
@@ -203,6 +241,8 @@ final class TilingStore {
 		guard !gone.isEmpty else { return [] }
 		let identitiesGone = Set(gone.compactMap { identities[$0] })
 		gone.forEach(unbind)
+		assert(!pids.values.contains(pid), "none of the app's windows are bound")
+		assert(identitiesGone.allSatisfy { bindings[$0] == nil }, "its windows are away")
 		return displays(holding: identitiesGone)
 	}
 
@@ -222,6 +262,7 @@ final class TilingStore {
 			return window
 		}
 		guard !away.isEmpty else { return [] }
+		assert(candidates.allSatisfy { identities[$0.id] == nil }, "only unbound windows bind")
 		let rules: [(RememberedWindow, SwitcherWindow) -> Bool] = [
 			{ $0.windowID == $1.id && $0.bundleID == $1.bundleID },
 			{ $0.bundleID == $1.bundleID && $0.title == $1.title },
@@ -241,6 +282,7 @@ final class TilingStore {
 				found.insert(identity)
 			}
 		}
+		assert(isBound, "bindings and identities agree")
 		return displays(holding: found)
 	}
 
@@ -267,8 +309,10 @@ final class TilingStore {
 		for window in incoming {
 			if let id = bindings[window] { unbind(id) }
 		}
+		assert(incoming.allSatisfy { bindings[$0] == nil }, "the workspace's windows wait")
+		assert(isBound, "bindings and identities agree")
 		remembered[display] = tree
-		onChange?()
+		observer?.rememberedChanged()
 	}
 
 	/// Forgets every away window (layout restoring was turned off).
@@ -281,7 +325,9 @@ final class TilingStore {
 			}
 			remembered[display] = rest
 		}
-		onChange?()
+		assert(!hasAwayWindows, "no away window is left")
+		assert(isBound, "bindings and identities agree")
+		observer?.rememberedChanged()
 	}
 
 	// MARK: Helpers
@@ -289,6 +335,7 @@ final class TilingStore {
 	/// Forgets windows in `windows` that aren't where Cycle put them.
 	private func forgetMoved(_ windows: [SwitcherWindow]) {
 		var changed = false
+		assert(Theme.Tiling.movedTolerance >= 0, "a tolerance is never negative")
 		for window in windows {
 			guard let identity = identities[window.id] else { continue }
 			if let then = placed[window.id], Self.matches(window.bounds, then) { continue }
@@ -298,7 +345,8 @@ final class TilingStore {
 			}
 			changed = true
 		}
-		if changed { onChange?() }
+		assert(isBound, "bindings and identities agree")
+		if changed { observer?.rememberedChanged() }
 	}
 
 	private func bind(_ identity: RememberedWindow, to id: CGWindowID, pid: pid_t) {
@@ -312,15 +360,20 @@ final class TilingStore {
 		pids[id] = nil
 		placed[id] = nil
 		restoredAt[id] = nil
+		assert(identities[id] == nil, "the window is let go")
+		assert(!bindings.values.contains(id), "no identity still points at it")
 	}
 
 	private func displays(holding windows: Set<RememberedWindow>) -> Set<String> {
-		Set(
+		let displays = Set(
 			remembered.filter { _, tree in
 				tree.paneIDs.contains { slot in
 					if case .window(let window) = slot { windows.contains(window) } else { false }
 				}
 			}.keys)
+		assert(displays.count <= remembered.count, "only remembered displays")
+		assert(displays.allSatisfy { !$0.isEmpty }, "every display has an ID")
+		return displays
 	}
 
 	/// An empty-slot number not used in `tree` (placeholder ids have room for 64).
@@ -329,7 +382,10 @@ final class TilingStore {
 			tree.paneIDs.compactMap { slot -> Int? in
 				if case .empty(let number) = slot { number } else { nil }
 			})
-		return (0..<64).first { !used.contains($0) } ?? 63
+		assert(used.allSatisfy { (0..<64).contains($0) }, "slot numbers fit a placeholder")
+		let free = (0..<64).first { !used.contains($0) } ?? 63
+		assert(!used.contains(free) || used.count == 64, "the slot is free unless all are used")
+		return free
 	}
 
 	/// How long a restored window has to stay open to count as the remembered one.

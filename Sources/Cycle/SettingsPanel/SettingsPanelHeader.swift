@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The settings title, a button that opens `cycle.config` and a Quit button, in a row the height of the switcher's search bar
-/// so the two line up side by side.
+/// The settings title, a button that opens `cycle.config` and a Quit button, in a row the
+/// height of the switcher's search bar so the two line up side by side.
 struct SettingsPanelHeader: View {
 	let onOpenConfig: () -> Void
 	let onQuit: () -> Void
