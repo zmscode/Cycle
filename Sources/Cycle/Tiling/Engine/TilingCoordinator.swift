@@ -87,6 +87,9 @@ final class TilingCoordinator {
 		refreshDividersSoon()
 	}
 
+	/// Saves layouts still waiting to be saved (Cycle is quitting).
+	func savePending() { memory.savePending() }
+
 	// MARK: Sessions
 
 	/// `screen`'s layout, forgetting windows in `windows` that have moved.

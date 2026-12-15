@@ -21,11 +21,19 @@ package final class LayoutMemory {
 		case encoding(String)
 		/// The folder or the file couldn't be written (permissions, a full disk).
 		case writing(String)
+		/// The file there couldn't be read, so it isn't replaced.
+		case protected
 	}
 
 	package weak var delegate: (any LayoutMemoryDelegate)?
 	package let url: URL
 	private var saveWork: DispatchWorkItem?
+	/// The layouts waiting to be saved.
+	private var pending: [String: RiftLayout<RememberedSlot>]?
+	/// The file has layouts that couldn't be read or moved aside: saving would lose them.
+	private var isProtected = false
+	/// The last save failed. The delegate hears of the first failure in a row.
+	private var isFailing = false
 
 	package init(url: URL) {
 		precondition(url.isFileURL, "layouts are kept in a file on disk")
@@ -34,7 +42,8 @@ package final class LayoutMemory {
 
 	/// The remembered layouts, or none when there's no file yet. A file that can't be read
 	/// or parsed is logged and moved aside to `layouts.json.corrupt`, so the next save
-	/// doesn't overwrite what the user might still recover.
+	/// doesn't overwrite what the user might still recover; if it can't be moved, nothing is
+	/// saved over it.
 	package func load() -> [String: RiftLayout<RememberedSlot>] {
 		let data: Data
 		do {
@@ -43,6 +52,7 @@ package final class LayoutMemory {
 			return [:]
 		} catch {
 			Logger.cycle.error("reading layouts from \(self.url.path) failed: \(error)")
+			isProtected = true
 			return [:]
 		}
 		do {
@@ -59,24 +69,42 @@ package final class LayoutMemory {
 	/// Writes `layouts` shortly (several changes in a row write once).
 	package func save(_ layouts: [String: RiftLayout<RememberedSlot>]) {
 		precondition(Thread.isMainThread, "saves are scheduled from the main thread")
+		pending = layouts
 		saveWork?.cancel()
 		let work = DispatchWorkItem { [weak self] in
-			MainActor.assumeIsolated { self?.saveNow(layouts) }
+			MainActor.assumeIsolated { self?.savePending() }
 		}
 		saveWork = work
 		precondition(!work.isCancelled, "the latest save is the one that runs")
 		DispatchQueue.main.asyncAfter(deadline: .now() + Self.saveDelay, execute: work)
 	}
 
-	/// Saves `layouts` now, telling the delegate if that fails.
+	/// Saves now whatever is waiting to be saved (Cycle is quitting, or the wait is over).
+	package func savePending() {
+		guard let layouts = pending else { return }
+		saveNow(layouts)
+		precondition(pending == nil, "nothing waits once written")
+	}
+
+	/// Saves `layouts` now, telling the delegate when saving starts to fail.
 	package func saveNow(_ layouts: [String: RiftLayout<RememberedSlot>]) {
 		precondition(Thread.isMainThread, "saves run on the main thread")
+		saveWork?.cancel()
 		saveWork = nil
+		pending = nil
 		do throws(SaveError) {
+			// Gone since: there's nothing left to protect.
+			if isProtected, !FileManager.default.fileExists(atPath: url.path) {
+				isProtected = false
+			}
+			guard !isProtected else { throw .protected }
 			try Self.write(layouts, to: url)
+			isFailing = false
 		} catch {
 			Logger.cycle.error("saving layouts to \(self.url.path) failed: \(error)")
-			delegate?.layoutsNotSaved(error)
+			let isNew = !isFailing
+			isFailing = true
+			if isNew { delegate?.layoutsNotSaved(error) }
 		}
 	}
 
@@ -111,6 +139,7 @@ package final class LayoutMemory {
 			try FileManager.default.moveItem(at: url, to: aside)
 		} catch {
 			Logger.cycle.error("moving bad layouts aside failed: \(error)")
+			isProtected = true
 		}
 	}
 }

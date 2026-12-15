@@ -75,6 +75,18 @@ extension AXUIElement {
 		return true
 	}
 
+	/// The longest any one message to another app waits, unless its element is given less.
+	/// The system's own default measured 1.5 s against a frozen app, and Cycle's keyboard
+	/// tap waits along with the main thread.
+	static let timeoutMax: Float = 0.5
+
+	/// Applies `timeoutMax` to every element in this process. Call once, at launch.
+	static func limitAllWaits() {
+		precondition(timeoutMax > 0, "zero would put the system's default back")
+		// Set on the system-wide element, a timeout is the whole process's default.
+		AXUIElementCreateSystemWide().setTimeout(timeoutMax)
+	}
+
 	/// How long a message to this element's app may take before giving up.
 	func setTimeout(_ seconds: Float) {
 		precondition(seconds > 0, "a zero timeout means the six-second default")

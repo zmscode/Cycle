@@ -1,6 +1,9 @@
 import AppKit
 import CycleCore
 
+// Before anything talks to another app.
+AXUIElement.limitAllWaits()
+
 // `Cycle --dump` prints what a session would show, then exits (no tap, no panel).
 if CommandLine.arguments.contains("--dump") {
 	MainActor.assumeIsolated { Diagnostics.dump() }

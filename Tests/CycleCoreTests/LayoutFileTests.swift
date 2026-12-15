@@ -34,6 +34,29 @@ import Testing
 		func layoutsNotSaved(_ error: LayoutMemory.SaveError) { errors.append(error) }
 	}
 
+	@Test func layoutsThatCantBeOpenedAreNeverReplaced() throws {
+		try LayoutMemory.write(layouts, to: url)
+		let before = try Data(contentsOf: url)
+		try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+		let memory = LayoutMemory(url: url)
+		let listener = Listener()
+		memory.delegate = listener
+		#expect(memory.load().isEmpty)
+		memory.saveNow([:])
+		memory.saveNow([:])
+		try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+		#expect(listener.errors == [.protected])
+		#expect(try Data(contentsOf: url) == before)
+	}
+
+	@Test func aWaitingSaveIsWrittenWhenCycleQuits() throws {
+		let memory = LayoutMemory(url: url)
+		memory.save(layouts)
+		#expect(!FileManager.default.fileExists(atPath: url.path))
+		memory.savePending()
+		#expect(LayoutMemory(url: url).load() == layouts)
+	}
+
 	@Test func aFailedSaveIsReported() throws {
 		// A file where the folder should be: nothing can be written inside it.
 		let blocked = folder.appending(path: "blocked")

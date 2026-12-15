@@ -16,6 +16,8 @@ enum WindowActions {
 		}
 		precondition(window.id != kCGNullWindowID, "a window with a picture has an ID")
 		if app.isHidden { app.unhide() }
+		// A hung app shouldn't hold up the focus queue.
+		window.axElement?.setTimeout(0.25)
 		if window.isMinimized, let ax = window.axElement {
 			report(ax.set(kAXMinimizedAttribute, to: kCFBooleanFalse), "unminimize", window)
 		}
@@ -23,8 +25,6 @@ enum WindowActions {
 			app.activate()
 		}
 		if let ax = window.axElement {
-			// A hung app shouldn't hold the focus queue for AX's default six seconds.
-			ax.setTimeout(0.25)
 			let raised = ax.perform(kAXRaiseAction)
 			let isMain = ax.set(kAXMainAttribute, to: kCFBooleanTrue)
 			// Either one brings the window up; the app is already in front.

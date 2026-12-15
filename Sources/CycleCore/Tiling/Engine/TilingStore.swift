@@ -37,7 +37,12 @@ package final class TilingStore {
 	package var fillsGaps: Bool
 
 	package init(remembered: [String: RiftLayout<RememberedSlot>], fillsGaps: Bool) {
-		self.remembered = remembered
+		// Layouts saved before split IDs were kept apart can share them between displays.
+		var apart: [String: RiftLayout<RememberedSlot>] = [:]
+		for (display, tree) in remembered {
+			apart[display] = Self.apart(tree, from: apart, display: display)
+		}
+		self.remembered = apart
 		self.fillsGaps = fillsGaps
 	}
 
@@ -156,11 +161,12 @@ package final class TilingStore {
 			guard case .window(let window) = slot else { continue }
 			if let id = bindings[window], !ids.contains(id) { unbind(id) }
 		}
-		remembered[display] = layout.mapPanes { id in
+		let tree = layout.mapPanes { id -> RememberedSlot in
 			if TilingSlot.isPlaceholder(id) { return .empty(slot: Int(CGWindowID.max - id)) }
 			return identities[id].map(RememberedSlot.window)
 				?? .window(RememberedWindow(windowID: id, bundleID: "", title: ""))
 		}
+		remembered[display] = Self.apart(tree, from: remembered, display: display)
 		precondition(!left.contains(display), "the display saved isn't one left behind")
 		precondition(isBound, "bindings and identities agree")
 		observer?.rememberedChanged()
@@ -232,9 +238,12 @@ package final class TilingStore {
 	package func restore(
 		_ tree: RiftLayout<RememberedSlot>?, for display: String, windows: [SwitcherWindow]
 	) -> Set<String> {
-		remembered[display] = tree
+		remembered[display] = tree.map {
+			Self.apart($0, from: remembered, display: display)
+		}
 		let changed = bind(windows).union([display])
-		precondition(remembered[display] == tree, "the tree is put back as it was")
+		precondition(
+			remembered[display]?.paneIDs == tree?.paneIDs, "the tree is put back as it was")
 		precondition(isBound, "bindings and identities agree")
 		observer?.rememberedChanged()
 		return changed
@@ -343,7 +352,7 @@ package final class TilingStore {
 		}
 		precondition(incoming.allSatisfy { bindings[$0] == nil }, "the workspace's windows wait")
 		precondition(isBound, "bindings and identities agree")
-		remembered[display] = tree
+		remembered[display] = Self.apart(tree, from: remembered, display: display)
 		observer?.rememberedChanged()
 	}
 
@@ -406,6 +415,18 @@ package final class TilingStore {
 		precondition(displays.count <= remembered.count, "only remembered displays")
 		precondition(displays.allSatisfy { !$0.isEmpty }, "every display has an ID")
 		return displays
+	}
+
+	/// `tree`, with new split IDs if any of its own are on another display: a grip is found
+	/// by its split's ID, so no two displays may share one.
+	private static func apart(
+		_ tree: RiftLayout<RememberedSlot>, from layouts: [String: RiftLayout<RememberedSlot>],
+		display: String
+	) -> RiftLayout<RememberedSlot> {
+		let taken = Set(layouts.filter { $0.key != display }.values.flatMap(\.splitIDs))
+		let result = taken.isDisjoint(with: tree.splitIDs) ? tree : tree.withNewSplitIDs()
+		precondition(taken.isDisjoint(with: result.splitIDs), "no split is on two displays")
+		return result
 	}
 
 	/// An empty-slot number not used in `tree` (placeholder ids have room for 64).

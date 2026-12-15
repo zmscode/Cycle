@@ -16,6 +16,8 @@ package struct LayoutFile: Codable, Equatable {
 		case unsupportedVersion(Int)
 		/// A display with no UUID.
 		case emptyDisplayID
+		/// A layout that can't be shown.
+		case badLayout(LayoutProblem)
 	}
 
 	/// Parses the file's bytes. The file can be edited by hand, so every problem is an
@@ -29,6 +31,13 @@ package struct LayoutFile: Codable, Equatable {
 		}
 		guard file.version == currentVersion else { throw .unsupportedVersion(file.version) }
 		guard !file.displays.keys.contains("") else { throw .emptyDisplayID }
+		for layout in file.displays.values {
+			do throws(LayoutProblem) {
+				try layout.check()
+			} catch {
+				throw .badLayout(error)
+			}
+		}
 		return file
 	}
 

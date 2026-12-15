@@ -21,8 +21,8 @@ extension SwitcherController {
 
 	/// Applies the saved workspace called `name` (ignoring case), if there is one.
 	func applyWorkspace(named name: String) {
-		precondition(!name.isEmpty, "a workspace is asked for by name")
-		guard let workspace = tiling.workspace(named: name) else {
+		// The name comes from another process, so it can be anything.
+		guard !name.isEmpty, let workspace = tiling.workspace(named: name) else {
 			FileHandle.standardError.write(Data("Cycle: no workspace named \(name)\n".utf8))
 			return
 		}

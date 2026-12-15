@@ -42,14 +42,18 @@ package struct TilingConfig: Codable, Equatable {
 		margin = container.value(.margin, default: defaults.margin)
 		mainShare = container.value(.mainShare, default: defaults.mainShare)
 		presets = container.value(.presets, default: defaults.presets)
-		customPresets = container.value(.customPresets, default: defaults.customPresets)
+		customPresets = container.entries(.customPresets, default: defaults.customPresets) {
+			try $0.layout.check()
+		}
 		fillGaps = container.value(.fillGaps, default: defaults.fillGaps)
 		restoreLayouts = container.value(.restoreLayouts, default: defaults.restoreLayouts)
 		showDividers = container.value(.showDividers, default: defaults.showDividers)
 		animate = container.value(.animate, default: defaults.animate)
 		animationDuration = container.value(
 			.animationDuration, default: defaults.animationDuration)
-		workspaces = container.value(.workspaces, default: defaults.workspaces)
+		workspaces = container.entries(.workspaces, default: defaults.workspaces) {
+			for layout in $0.displays.values { try layout.check() }
+		}
 		rightClickUndo = container.value(.rightClickUndo, default: defaults.rightClickUndo)
 		rightClickMenu = container.value(.rightClickMenu, default: defaults.rightClickMenu)
 		showNotes = container.value(.showNotes, default: defaults.showNotes)

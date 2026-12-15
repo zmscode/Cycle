@@ -45,6 +45,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 		}
 	}
 
+	func applicationWillTerminate(_ notification: Notification) {
+		controller.savePending()
+	}
+
 	/// There's no menu-bar item: opening Cycle again (Finder, Spotlight, the Dock) shows
 	/// its settings. They're also behind the gear in the switcher.
 	func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool)

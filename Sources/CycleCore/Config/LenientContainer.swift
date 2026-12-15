@@ -51,6 +51,26 @@ package struct LenientContainer<Key: CodingKey> {
 
 	package func contains(_ key: Key) -> Bool { container.contains(key) }
 
+	/// The entries of the list at `key` that pass `check`; each that doesn't is left out and
+	/// recorded, so one bad entry doesn't lose the others.
+	package func entries<T: Decodable>(
+		_ key: Key, default fallback: [T], check: (T) throws -> Void
+	) -> [T] {
+		let all = value(key, default: fallback)
+		let sound = all.enumerated().compactMap { index, entry -> T? in
+			do {
+				try check(entry)
+				return entry
+			} catch {
+				let path = (container.codingPath + [key]).map(\.stringValue) + ["\(index)"]
+				issues?.record(path.joined(separator: "."), error)
+				return nil
+			}
+		}
+		precondition(sound.count <= all.count, "checking adds nothing")
+		return sound
+	}
+
 	/// The value for `key`, or `fallback` when it's missing or the wrong type.
 	package func value<T: Decodable>(_ key: Key, default fallback: T) -> T {
 		do {

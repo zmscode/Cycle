@@ -100,8 +100,8 @@ final class SwitcherController {
 	var isShowingMenu = false
 	/// Counts notes shown, so a note's timer only dismisses that note.
 	var noticeSerial = 0
-	/// Saving the layouts failed while no session was open to say so.
-	var hasUnreportedSaveFailure = false
+	/// Files that couldn't be saved, not yet told to the user: that takes an open session.
+	var unreportedSaveFailures: Set<UnsavedFile> = []
 	/// Switches the board to the display chip the pointer rests on, mid-drag.
 	var displayDwellWork: DispatchWorkItem?
 
@@ -130,6 +130,7 @@ final class SwitcherController {
 		// `cycle.config` edited by hand: see `configChangedOutside`.
 		settings.store.delegate = self
 		settings.store.watch()
+		if settings.store.isFailing { configNotSaved() }
 		precondition(settings.store.delegate === self, "hand edits are applied")
 		tiling.start()
 		mru.start()
@@ -251,7 +252,7 @@ final class SwitcherController {
 		dragTracker.start()
 		showBoard()
 		captureThumbnails()
-		if hasUnreportedSaveFailure { reportSaveFailure() }
+		reportSaveFailures()
 		// A right-click outside undoes instead (the event tap sees it first).
 		outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) {
 			[weak self] _ in
@@ -376,5 +377,13 @@ extension SwitcherController: ConfigStoreDelegate {
 	func configChangedOutside() {
 		settingsPanel.settings.reload()
 		settingsChanged()
+	}
+
+	func configNotSaved() { saveFailed(.settings) }
+
+	/// Cycle is quitting: saves what's still waiting.
+	func savePending() {
+		settings.store.savePending()
+		tiling.savePending()
 	}
 }
