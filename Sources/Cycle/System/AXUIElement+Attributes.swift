@@ -53,7 +53,7 @@ extension AXUIElement {
 /// when it didn't: an app may refuse, hang past the timeout, or have quit, and the caller
 /// carries on either way, but the failure is never silent.
 extension AXUIElement {
-	@discardableResult
+	/// Returns whether the app accepted `value`.
 	func set(_ name: String, to value: CFTypeRef) -> Bool {
 		precondition(name.hasPrefix("AX"), "accessibility attributes are named AX…")
 		let result = AXUIElementSetAttributeValue(self, name as CFString, value)
@@ -64,7 +64,7 @@ extension AXUIElement {
 		return true
 	}
 
-	@discardableResult
+	/// Returns whether the app accepted `action`.
 	func perform(_ action: String) -> Bool {
 		precondition(action.hasPrefix("AX"), "accessibility actions are named AX…")
 		let result = AXUIElementPerformAction(self, action as CFString)
@@ -87,7 +87,6 @@ extension AXUIElement {
 
 extension AXObserver {
 	/// Listens for `name` on `element`. Already listening counts as success.
-	@discardableResult
 	func add(_ name: String, on element: AXUIElement, refcon: UnsafeMutableRawPointer?) -> Bool {
 		let result = unsafe AXObserverAddNotification(self, element, name as CFString, refcon)
 		guard result == .success || result == .notificationAlreadyRegistered else {

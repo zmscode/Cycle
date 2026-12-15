@@ -100,6 +100,8 @@ final class SwitcherController {
 	var isShowingMenu = false
 	/// Counts notes shown, so a note's timer only dismisses that note.
 	var noticeSerial = 0
+	/// Saving the layouts failed while no session was open to say so.
+	var hasUnreportedSaveFailure = false
 	/// Switches the board to the display chip the pointer rests on, mid-drag.
 	var displayDwellWork: DispatchWorkItem?
 
@@ -204,7 +206,7 @@ final class SwitcherController {
 				+ " presentWhenLoaded=\(presentWhenLoaded)")
 		tiling.sessionLoaded(snapshot.windows)
 		mru.touchFrontmost()
-		var windows = mru.sort(snapshot.windows, zOrder: snapshot.zOrder)
+		var windows = mru.sort(snapshot)
 		if settings.currentSpaceOnly { windows.removeAll { $0.isOnOtherSpace } }
 		if !settings.includeHiddenWindows {
 			windows.removeAll { $0.isMinimized || $0.isAppHidden }
@@ -249,6 +251,7 @@ final class SwitcherController {
 		dragTracker.start()
 		showBoard()
 		captureThumbnails()
+		if hasUnreportedSaveFailure { reportSaveFailure() }
 		// A right-click outside undoes instead (the event tap sees it first).
 		outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) {
 			[weak self] _ in

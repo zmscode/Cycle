@@ -11,6 +11,19 @@ extension SwitcherController: TilingCoordinatorDelegate {
 
 	func unfitChanged(_ unfit: Set<CGWindowID>) { state.unfitIDs = unfit }
 
+	func layoutsNotSaved() {
+		hasUnreportedSaveFailure = true
+		if isActive, panelFrame != nil { reportSaveFailure() }
+	}
+
+	/// Says once, per failure, that the layouts are only in memory.
+	func reportSaveFailure() {
+		precondition(hasUnreportedSaveFailure, "there's a failure to report")
+		precondition(isActive, "notices show during a session")
+		hasUnreportedSaveFailure = false
+		showNotice("Layouts couldn't be saved to disk", offersUndo: false)
+	}
+
 	/// Wires the board's grips and layout updates. Called once.
 	func setUpBoard() {
 		precondition(tiling.delegate == nil, "the board is wired once")

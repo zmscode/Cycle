@@ -57,6 +57,21 @@ package struct TilingBoard {
 		allFrames.filter { !TilingSlot.isPlaceholder($0.key) }
 	}
 
+	/// Each of `windows` tiled on this board, with the frame it goes to.
+	package func placements(of windows: [SwitcherWindow])
+		-> [(window: SwitcherWindow, frame: CGRect)]
+	{
+		let byID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+		let frames = frames
+		let placements = frames.compactMap { id, frame in
+			byID[id].map { (window: $0, frame: frame) }
+		}
+		precondition(placements.count <= frames.count, "only tiled windows are placed")
+		precondition(
+			placements.allSatisfy { !TilingSlot.isPlaceholder($0.window.id) }, "no empty slot")
+		return placements
+	}
+
 	/// A real frame on the board.
 	package func toBoard(_ frame: CGRect) -> CGRect {
 		precondition(scale >= 0, "the board is never mirrored")

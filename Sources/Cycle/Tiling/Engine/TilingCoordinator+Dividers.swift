@@ -95,13 +95,9 @@ extension TilingCoordinator {
 
 	/// On-screen windows, front to back.
 	private static func onScreenOrder() -> [CGWindowID] {
-		let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-		let info = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
-		let order = info.compactMap { entry -> CGWindowID? in
-			guard (entry[kCGWindowLayer as String] as? Int) == 0 else { return nil }
-			return entry[kCGWindowNumber as String] as? CGWindowID
-		}
-		precondition(order.count <= info.count, "at most one ID per window")
+		let windows = WindowServer.windows([.optionOnScreenOnly, .excludeDesktopElements])
+		let order = windows.filter { $0.layer == 0 }.map(\.id)
+		precondition(order.count <= windows.count, "at most one ID per window")
 		precondition(!order.contains(kCGNullWindowID), "every window has an ID")
 		return order
 	}

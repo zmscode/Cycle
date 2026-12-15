@@ -1,6 +1,15 @@
 import AppKit
 import ApplicationServices
 import CycleCore
+import os
+
+/// Where a batch of windows ended up.
+struct PlacementOutcome: Sendable {
+	/// Each window's frame once placed.
+	var frames: [CGWindowID: CGRect] = [:]
+	/// Windows that refused to move, twice, and aren't where they were sent.
+	var refused: Set<CGWindowID> = []
+}
 
 /// Moves and resizes windows through Accessibility, off the main thread and in order, as
 /// tiling window managers do: size, then position, then size again (so a window that
@@ -17,7 +26,7 @@ final class WindowTiler: @unchecked Sendable {
 	func place(
 		_ placements: [(window: SwitcherWindow, frame: CGRect)],
 		animation: WindowAnimation? = nil,
-		completion: @escaping @MainActor ([CGWindowID: CGRect]) -> Void
+		completion: @escaping @MainActor (PlacementOutcome) -> Void
 	) {
 		precondition(
 			Set(placements.map(\.window.id)).count == placements.count, "a window goes once")
@@ -27,17 +36,20 @@ final class WindowTiler: @unchecked Sendable {
 		queue.async {
 			let moves = placements.compactMap { Move(window: $0.window, target: $0.frame) }
 			if let animation, !moves.isEmpty { Self.animate(moves, animation) }
-			var results: [CGWindowID: CGRect] = [:]
+			var placed = PlacementOutcome()
 			for move in moves {
-				if let frame = move.finish() { results[move.window.id] = frame }
+				let (frame, refused) = move.finish()
+				placed.frames[move.window.id] = frame
+				if refused { placed.refused.insert(move.window.id) }
 			}
-			DispatchQueue.main.async { MainActor.assumeIsolated { completion(results) } }
+			let outcome = placed
+			DispatchQueue.main.async { MainActor.assumeIsolated { completion(outcome) } }
 		}
 	}
 
 	/// Places each window without animation, and returns where each ended up.
 	func place(_ placements: [(window: SwitcherWindow, frame: CGRect)]) async
-		-> [CGWindowID: CGRect]
+		-> PlacementOutcome
 	{
 		await withCheckedContinuation { continuation in
 			place(placements, animation: nil) { continuation.resume(returning: $0) }
@@ -59,9 +71,9 @@ final class WindowTiler: @unchecked Sendable {
 			let progress = animation.progress(atStep: step)
 			moving = moving.filter { move in
 				let stepBegan = Date()
-				move.set(move.frame(at: progress))
-				// Too slow to keep up: it jumps to the end in `finish` instead.
-				return Date().timeIntervalSince(stepBegan) < interval * 1.5
+				let moved = move.set(move.frame(at: progress))
+				// Refusing, or too slow to keep up: it jumps to the end in `finish` instead.
+				return moved && Date().timeIntervalSince(stepBegan) < interval * 1.5
 			}
 			if moving.isEmpty { break }
 			let left = interval - Date().timeIntervalSince(began)
@@ -91,14 +103,15 @@ private final class Move {
 		self.element = element
 		if window.isAppHidden { window.app?.unhide() }
 		if window.isMinimized {
-			element.set(kAXMinimizedAttribute, to: kCFBooleanFalse)
+			if !element.set(kAXMinimizedAttribute, to: kCFBooleanFalse) {
+				Logger.cycle.error("window \(window.id) won't unminimize to be tiled")
+			}
 		}
 		app = AXUIElementCreateApplication(window.pid)
 		app.setTimeout(0.25)
-		enhanced = app.attribute("AXEnhancedUserInterface") ?? false
-		if enhanced {
-			app.set("AXEnhancedUserInterface", to: kCFBooleanFalse)
-		}
+		// Turned back on in `finish` only if it was on and turning it off worked.
+		let isEnhanced: Bool = app.attribute("AXEnhancedUserInterface") ?? false
+		enhanced = isEnhanced && app.set("AXEnhancedUserInterface", to: kCFBooleanFalse)
 		if let origin = element.pointAttribute(kAXPositionAttribute),
 			let size = element.sizeAttribute(kAXSizeAttribute)
 		{
@@ -122,40 +135,61 @@ private final class Move {
 		return frame
 	}
 
-	func set(_ frame: CGRect) {
-		Self.set(element, position: frame.origin)
-		Self.set(element, size: frame.size)
+	/// Moves and resizes the window. Returns whether it moved: a window of a fixed size
+	/// refuses the resize and can still glide.
+	func set(_ frame: CGRect) -> Bool {
+		let moved = Self.set(element, position: frame.origin)
+		let resized = Self.set(element, size: frame.size)
+		return moved || resized
 	}
 
-	/// The final frame, firmly, then where the window actually is.
-	func finish() -> CGRect? {
+	/// The final frame, firmly, then where the window actually is, and whether it refused
+	/// to go there.
+	func finish() -> (frame: CGRect, refused: Bool) {
 		defer {
-			if enhanced {
-				app.set("AXEnhancedUserInterface", to: kCFBooleanTrue)
+			if enhanced, !app.set("AXEnhancedUserInterface", to: kCFBooleanTrue) {
+				Logger.cycle.error("pid \(self.window.pid)'s enhanced interface stays off")
 			}
 		}
 		precondition(!Thread.isMainThread, "moves run on the tiler's queue")
-		Self.set(element, size: target.size)
-		Self.set(element, position: target.origin)
-		Self.set(element, size: target.size)
 		precondition(target.width > 0, "the target has a size")
+		// Once more if it's refused: an app busy with the last change often takes the next.
+		let moved = settle() || settle()
 		guard let origin = element.pointAttribute(kAXPositionAttribute),
 			let size = element.sizeAttribute(kAXSizeAttribute)
-		else { return target }
-		return CGRect(origin: origin, size: size)
+		else { return (target, !moved) }
+		let slack = Theme.Tiling.movedTolerance
+		let isThere =
+			abs(origin.x - target.minX) <= slack && abs(origin.y - target.minY) <= slack
+		if !moved, !isThere {
+			Logger.cycle.error("window \(self.window.id) refused to move to its slot")
+		}
+		return (CGRect(origin: origin, size: size), !moved && !isThere)
 	}
 
-	private static func set(_ ax: AXUIElement, size: CGSize) {
+	/// Sends the final frame; returns whether the window took its position. A refused size
+	/// shows in the frame read back, which is checked against the slot (see `TilingFit`).
+	private func settle() -> Bool {
+		let grew = Self.set(element, size: target.size)
+		let moved = Self.set(element, position: target.origin)
+		let resized = Self.set(element, size: target.size)
+		if !resized {
+			Logger.cycle.debug("window \(self.window.id) kept its size (first try: \(grew))")
+		}
+		return moved
+	}
+
+	private static func set(_ ax: AXUIElement, size: CGSize) -> Bool {
 		var size = size
 		// P9 exception: AXValueCreate copies the local it's pointed at.
-		guard let value = unsafe AXValueCreate(.cgSize, &size) else { return }
-		ax.set(kAXSizeAttribute, to: value)
+		guard let value = unsafe AXValueCreate(.cgSize, &size) else { return false }
+		return ax.set(kAXSizeAttribute, to: value)
 	}
 
-	private static func set(_ ax: AXUIElement, position: CGPoint) {
+	private static func set(_ ax: AXUIElement, position: CGPoint) -> Bool {
 		var position = position
 		// P9 exception: AXValueCreate copies the local it's pointed at.
-		guard let value = unsafe AXValueCreate(.cgPoint, &position) else { return }
-		ax.set(kAXPositionAttribute, to: value)
+		guard let value = unsafe AXValueCreate(.cgPoint, &position) else { return false }
+		return ax.set(kAXPositionAttribute, to: value)
 	}
 }

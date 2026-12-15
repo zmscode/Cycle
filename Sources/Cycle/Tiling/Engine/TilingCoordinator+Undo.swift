@@ -29,10 +29,12 @@ extension TilingCoordinator {
 		loader.load(includeWindowless: false) { [weak self] snapshot in
 			MainActor.assumeIsolated {
 				guard let self else { return }
-				self.store.restore(change.before, for: change.display, windows: snapshot.windows)
-				let layout = self.store.layout(for: change.display)
-				self.delegate?.layoutChanged(change.display, layout)
-				self.retile([change.display], windows: snapshot.windows)
+				let changed = self.store.restore(
+					change.before, for: change.display, windows: snapshot.windows)
+				for display in changed {
+					self.delegate?.layoutChanged(display, self.store.layout(for: display))
+				}
+				self.retile(changed, windows: snapshot.windows)
 				done(change.label)
 			}
 		}

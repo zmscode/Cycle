@@ -1,6 +1,7 @@
 import AppKit
 import CycleCore
 import RiftCore
+import os
 
 /// Workspaces: the remembered layouts of every display, saved under a name and put back
 /// later. Applying one opens the apps it needs that aren't running, then tiles their
@@ -31,14 +32,14 @@ extension TilingCoordinator {
 			record(display, label: workspace.name)
 			store.replace(tree, for: display)
 		}
-		watcher.keep(only: store.tiledWindowIDs)
+		keepTiledOnly()
 		for display in connected.keys {
 			precondition(store.remembered[display] != nil, "each display has its new layout")
 			delegate?.layoutChanged(display, store.layout(for: display))
 		}
 		// Apps already open are looked through now and as they open windows; apps opened
 		// now, once they've launched.
-		workspaceLaunches.formUnion(Self.launchMissingApps(for: workspace))
+		launchMissingApps(for: workspace)
 		awaitAwayApps(force: true, among: Set(workspace.bundleIDs))
 		loader.load(includeWindowless: false) { [weak self] snapshot in
 			MainActor.assumeIsolated { self?.restore(from: snapshot.windows, force: true) }
@@ -53,9 +54,9 @@ extension TilingCoordinator {
 		}
 	}
 
-	/// Opens the workspace's apps that aren't running; returns the bundle ids opened.
-	private static func launchMissingApps(for workspace: Workspace) -> Set<String> {
-		var opened: Set<String> = []
+	/// Opens the workspace's apps that aren't running. Each is awaited until it has launched,
+	/// or until opening it fails.
+	private func launchMissingApps(for workspace: Workspace) {
 		precondition(
 			Set(workspace.bundleIDs).count == workspace.bundleIDs.count, "each app opens once")
 		precondition(Thread.isMainThread, "apps are opened from the main thread")
@@ -65,10 +66,15 @@ extension TilingCoordinator {
 			else { continue }
 			let configuration = NSWorkspace.OpenConfiguration()
 			configuration.activates = false
-			NSWorkspace.shared.openApplication(at: url, configuration: configuration)
-			opened.insert(bundleID)
+			workspaceLaunches.insert(bundleID)
+			NSWorkspace.shared.openApplication(at: url, configuration: configuration) {
+				[weak self] _, error in
+				guard let error else { return }
+				Logger.cycle.error("opening \(bundleID) failed: \(error)")
+				DispatchQueue.main.async {
+					MainActor.assumeIsolated { _ = self?.workspaceLaunches.remove(bundleID) }
+				}
+			}
 		}
-		precondition(opened.count <= workspace.bundleIDs.count, "only the workspace's apps open")
-		return opened
 	}
 }

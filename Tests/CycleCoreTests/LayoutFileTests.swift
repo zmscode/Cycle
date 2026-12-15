@@ -23,9 +23,39 @@ import Testing
 		])
 	]
 
-	@Test func layoutsRoundTripThroughTheFile() {
-		LayoutMemory.write(layouts, to: url)
+	@Test func layoutsRoundTripThroughTheFile() throws {
+		try LayoutMemory.write(layouts, to: url)
 		#expect(LayoutMemory(url: url).load() == layouts)
+	}
+
+	/// Counts the failures it hears of.
+	private final class Listener: LayoutMemoryDelegate {
+		var errors: [LayoutMemory.SaveError] = []
+		func layoutsNotSaved(_ error: LayoutMemory.SaveError) { errors.append(error) }
+	}
+
+	@Test func aFailedSaveIsReported() throws {
+		// A file where the folder should be: nothing can be written inside it.
+		let blocked = folder.appending(path: "blocked")
+		try Data().write(to: blocked)
+		let memory = LayoutMemory(url: blocked.appending(path: "layouts.json"))
+		let listener = Listener()
+		memory.delegate = listener
+		memory.saveNow(layouts)
+		#expect(listener.errors.count == 1)
+		guard case .writing = listener.errors.first else {
+			Issue.record("expected a writing error, got \(listener.errors)")
+			return
+		}
+	}
+
+	@Test func aSaveThatWorksReportsNothing() {
+		let memory = LayoutMemory(url: url)
+		let listener = Listener()
+		memory.delegate = listener
+		memory.saveNow(layouts)
+		#expect(listener.errors.isEmpty)
+		#expect(memory.load() == layouts)
 	}
 
 	@Test func aMissingFileIsNoLayouts() {

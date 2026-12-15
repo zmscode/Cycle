@@ -127,4 +127,38 @@ import Testing
 		let moved = window(1, size: CGSize(width: 400, height: 300))
 		#expect(tiling.layout(for: display, windows: [moved]) == nil)
 	}
+
+	@Test func aWindowTheUserMovedLeavesItsLayout() {
+		let tiling = store()
+		let placed = CGRect(x: 0, y: 0, width: 800, height: 600)
+		tiling.save(.pane(1), for: display, windows: [window(1)])
+		tiling.recordPlacement(1, frame: placed)
+		// Cycle's own move, or a nudge within the tolerance, changes nothing.
+		#expect(tiling.windowMoved(1, to: placed.offsetBy(dx: 5, dy: 0)) == nil)
+		#expect(tiling.tiledWindowIDs == [1])
+		#expect(tiling.windowMoved(1, to: placed.offsetBy(dx: 300, dy: 0)) == display)
+		#expect(tiling.tiledWindowIDs.isEmpty)
+	}
+
+	@Test func aClosedWindowWentAloneOrWithItsApp() {
+		let tiling = store()
+		tiling.save(.pane(1), for: display, windows: [window(1, pid: 10)])
+		#expect(tiling.loss(of: 1) { _ in true } == .window)
+		#expect(tiling.loss(of: 1) { _ in false } == .app(10))
+		// Not tiled: nothing is known of its app.
+		#expect(tiling.loss(of: 99) { _ in false } == .window)
+	}
+
+	@Test func undoReportsEveryDisplayThatChanged() {
+		let tiling = store()
+		let other = "display-other"
+		tiling.save(.pane(1), for: display, windows: [window(1, bundleID: "a", pid: 10)])
+		tiling.save(.pane(2), for: other, windows: [window(2, bundleID: "b", pid: 20)])
+		_ = tiling.appQuit(20)
+		// Window 2 is open again, and putting `display` back finds it.
+		let open = [window(1, bundleID: "a", pid: 10), window(2, bundleID: "b", pid: 21)]
+		let changed = tiling.restore(tiling.tree(for: display), for: display, windows: open)
+		#expect(changed == [display, other])
+		#expect(tiling.layout(for: other)?.paneIDs == [2])
+	}
 }

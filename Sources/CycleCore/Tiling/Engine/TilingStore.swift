@@ -177,6 +177,30 @@ package final class TilingStore {
 		return Self.matches(frame, then)
 	}
 
+	/// A tiled window settled at `frame`. If that isn't where Cycle put it, the user moved
+	/// it: it leaves the layout. Returns its display, whose layout changed, else nil.
+	package func windowMoved(_ id: CGWindowID, to frame: CGRect) -> String? {
+		guard !isWherePlaced(id, frame) else { return nil }
+		let display = forget(id)
+		precondition(identities[id] == nil, "a window the user moved is let go")
+		return display
+	}
+
+	/// What took a closed window away.
+	package enum Loss: Equatable {
+		/// The window was closed; its layout closes up.
+		case window
+		/// Its app quit: all its windows are away until it's back.
+		case app(pid_t)
+	}
+
+	/// Whether `id` closed on its own or went with its app.
+	package func loss(of id: CGWindowID, isRunning: (pid_t) -> Bool) -> Loss {
+		guard let pid = pids[id] else { return .window }
+		precondition(pid > 0, "a tiled window belongs to an app")
+		return isRunning(pid) ? .window : .app(pid)
+	}
+
 	/// Takes a window out of the layout (the user moved it away). Returns its display.
 	package func forget(_ id: CGWindowID) -> String? {
 		guard let identity = identities[id] else { return nil }
@@ -202,15 +226,18 @@ package final class TilingStore {
 		remembered[display]
 	}
 
-	/// Puts back a remembered tree (undo), binding its windows that are still open.
+	/// Puts back a remembered tree (undo), binding its windows that are still open. Returns
+	/// every display whose live layout changed: `display`, and any other with an away window
+	/// that was found open.
 	package func restore(
 		_ tree: RiftLayout<RememberedSlot>?, for display: String, windows: [SwitcherWindow]
-	) {
+	) -> Set<String> {
 		remembered[display] = tree
-		_ = bind(windows)
+		let changed = bind(windows).union([display])
 		precondition(remembered[display] == tree, "the tree is put back as it was")
 		precondition(isBound, "bindings and identities agree")
 		observer?.rememberedChanged()
+		return changed
 	}
 
 	/// A tiled window closed. Returns its display, whose layout changed.

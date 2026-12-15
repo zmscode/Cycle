@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CycleCore
+import os
 
 /// Hears what happens to tiled windows.
 @MainActor
@@ -74,8 +75,11 @@ final class TiledWindowWatcher {
 		let refcon = unsafe Unmanaged.passUnretained(token).toOpaque()
 		guard unsafe observer.add(kAXUIElementDestroyedNotification, on: element, refcon: refcon)
 		else { return }
-		for name in Self.changes {
-			unsafe observer.add(name, on: element, refcon: refcon)
+		for name in Self.changes
+		where unsafe !observer.add(name, on: element, refcon: refcon) {
+			// Still watched for closing; a move it can't report is found when the layout is
+			// next read against the window's frame.
+			Logger.cycle.error("window \(window.id) won't report \(name)")
 		}
 		watched[window.id] = (window.pid, element, token)
 		precondition(observers[window.pid] != nil, "the app's observer is running")

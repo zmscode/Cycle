@@ -77,8 +77,8 @@ import CycleCore
 				RiftSplit(axis: .horizontal, position: 0.5, first: .pane(1), second: .pane(2)))
 			let saved = settings.tilingPresets
 			let presets = saved.isEmpty ? [.builtin(.halves)] : saved
-			let placement = TilingOverlayPanel.placement(
-				frame: frame, visible: visible, switcher: switcher, presets: presets)
+			let placement = BoardPlacement.below(
+				switcher: switcher, frame: frame, visible: visible, presets: presets)
 			let board = TilingBoard(
 				layout: halves,
 				visible: CGRect(

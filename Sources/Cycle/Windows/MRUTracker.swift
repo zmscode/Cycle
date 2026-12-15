@@ -7,7 +7,7 @@ import CycleCore
 /// focused-window changes through AX observers.
 @MainActor
 final class MRUTracker {
-	private var lastUse: [CGWindowID: TimeInterval] = [:]
+	private var uses = UseOrder()
 	private var observers: [pid_t: AXObserver] = [:]
 	private var workspaceTokens: [NSObjectProtocol] = []
 
@@ -55,16 +55,8 @@ final class MRUTracker {
 			observe(app)
 		}
 		// Seed with the current front-to-back order so the first session is sensible.
-		let now = Date.timeIntervalSinceReferenceDate
-		let list = CGWindowListCopyWindowInfo(
-			[.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-		let info = (list as? [[String: Any]]) ?? []
-		for (i, entry) in info.enumerated() {
-			guard let wid = entry[kCGWindowNumber as String] as? CGWindowID else { continue }
-			lastUse[wid] = now - Double(i) * 0.001 - 1
-		}
-		precondition(
-			lastUse.values.allSatisfy { $0 < now }, "seeded uses are older than any real one")
+		let windows = WindowServer.windows([.optionOnScreenOnly, .excludeDesktopElements])
+		uses.seed(windows.map(\.id), now: Date.timeIntervalSinceReferenceDate)
 	}
 
 	/// Counts the frontmost app's focused window as just used. A session starts from the
@@ -79,27 +71,18 @@ final class MRUTracker {
 	}
 
 	func touch(_ windowID: CGWindowID) {
-		lastUse[windowID] = Date.timeIntervalSinceReferenceDate
+		uses.touch(windowID, at: Date.timeIntervalSinceReferenceDate)
 	}
 
-	/// MRU first; windows never seen fall back to window-server z-order.
-	func sort(_ windows: [SwitcherWindow], zOrder: [CGWindowID: Int]) -> [SwitcherWindow] {
-		let sorted = windows.sorted { a, b in
-			if a.isWindowless != b.isWindowless { return !a.isWindowless }
-			let ta = lastUse[a.id]
-			let tb = lastUse[b.id]
-			switch (ta, tb) {
-			case (let x?, let y?) where x != y: return x > y
-			case (.some, nil): return true
-			case (nil, .some): return false
-			default:
-				return (zOrder[a.id] ?? .max) < (zOrder[b.id] ?? .max)
-			}
+	/// The snapshot's windows, most recently used first. Windows that have closed since the
+	/// last one are forgotten.
+	func sort(_ snapshot: WindowEnumerator.Snapshot) -> [SwitcherWindow] {
+		// An empty list is the window server failing to answer, not every window closing.
+		if !snapshot.zOrder.isEmpty {
+			let open = Set(snapshot.zOrder.keys).union(snapshot.windows.map(\.id))
+			uses.keep(only: open, readAt: snapshot.readAt)
 		}
-		precondition(sorted.count == windows.count, "sorting keeps every window")
-		let tail = sorted.drop { !$0.isWindowless }
-		precondition(tail.allSatisfy(\.isWindowless), "windowless apps come last")
-		return sorted
+		return uses.sort(snapshot.windows, zOrder: snapshot.zOrder)
 	}
 
 	private func touchFocusedWindow(of pid: pid_t) {
@@ -110,7 +93,7 @@ final class MRUTracker {
 		var wid: CGWindowID = 0
 		// P9 exception: the SPI writes the window's ID into a local.
 		if unsafe _AXUIElementGetWindow(window, &wid) == .success, wid != 0 { touch(wid) }
-		precondition(wid == 0 || lastUse[wid] != nil, "a focused window counts as used")
+		precondition(wid == 0 || uses.contains(wid), "a focused window counts as used")
 	}
 
 	private func observe(_ app: NSRunningApplication) {
@@ -142,9 +125,12 @@ final class MRUTracker {
 		}
 		let element = AXUIElementCreateApplication(pid)
 		let refcon = unsafe Unmanaged.passUnretained(self).toOpaque()
+		var any = false
 		for name in [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification] {
-			unsafe observer.add(name, on: element, refcon: refcon)
+			any = unsafe observer.add(name, on: element, refcon: refcon) || any
 		}
+		// An app still launching may refuse; it's tried again when it's next activated.
+		guard any else { return }
 		CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
 		observers[pid] = observer
 		precondition(observers.keys.allSatisfy { $0 != getpid() }, "Cycle never watches itself")

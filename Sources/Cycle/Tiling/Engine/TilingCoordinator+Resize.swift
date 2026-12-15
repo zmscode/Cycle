@@ -89,10 +89,11 @@ extension TilingCoordinator {
 			}
 			guard let board = pendingLive else { break }
 			pendingLive = nil
-			let placements = Self.placements(for: board, windows: windows)
+			let placements = board.placements(of: windows)
 			precondition(placements.count <= windows.count, "only open windows are placed")
-			let placed = await tiler.place(placements)
-			for (id, frame) in placed { store.recordPlacement(id, frame: frame) }
+			// A window that wouldn't move is checked, and outlined, by the drop's own placement.
+			let outcome = await tiler.place(placements)
+			for (id, frame) in outcome.frames { store.recordPlacement(id, frame: frame) }
 		}
 		isPlacingLive = false
 	}

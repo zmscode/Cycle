@@ -1,5 +1,3 @@
-import SwiftUI
-
 /// How the switcher lays out windows.
 package enum SwitcherStyle: String, CaseIterable {
 	/// One group per app, its windows side by side (the default).

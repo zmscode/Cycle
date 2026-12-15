@@ -2,6 +2,13 @@ import Foundation
 import RiftCore
 import os
 
+/// Hears how saving the remembered layouts went.
+@MainActor
+package protocol LayoutMemoryDelegate: AnyObject {
+	/// The layouts are only in memory: they're lost if Cycle quits before a save works.
+	func layoutsNotSaved(_ error: LayoutMemory.SaveError)
+}
+
 /// Keeps the remembered layouts in `layouts.json`, beside `cycle.config`, so they outlive
 /// Cycle and restarts.
 @MainActor
@@ -9,6 +16,14 @@ package final class LayoutMemory {
 	/// A save waits this long, so several changes in a row write once.
 	package static let saveDelay: TimeInterval = 0.5
 
+	package enum SaveError: Error, Equatable {
+		/// The layouts couldn't be turned into JSON.
+		case encoding(String)
+		/// The folder or the file couldn't be written (permissions, a full disk).
+		case writing(String)
+	}
+
+	package weak var delegate: (any LayoutMemoryDelegate)?
 	package let url: URL
 	private var saveWork: DispatchWorkItem?
 
@@ -45,22 +60,44 @@ package final class LayoutMemory {
 	package func save(_ layouts: [String: RiftLayout<RememberedSlot>]) {
 		precondition(Thread.isMainThread, "saves are scheduled from the main thread")
 		saveWork?.cancel()
-		let work = DispatchWorkItem { [url] in Self.write(layouts, to: url) }
+		let work = DispatchWorkItem { [weak self] in
+			MainActor.assumeIsolated { self?.saveNow(layouts) }
+		}
 		saveWork = work
 		precondition(!work.isCancelled, "the latest save is the one that runs")
 		DispatchQueue.main.asyncAfter(deadline: .now() + Self.saveDelay, execute: work)
 	}
 
-	/// Writes `layouts` now. Encoding runs first, so a failure leaves the old file as it was.
-	package static func write(_ layouts: [String: RiftLayout<RememberedSlot>], to url: URL) {
+	/// Saves `layouts` now, telling the delegate if that fails.
+	package func saveNow(_ layouts: [String: RiftLayout<RememberedSlot>]) {
+		precondition(Thread.isMainThread, "saves run on the main thread")
+		saveWork = nil
+		do throws(SaveError) {
+			try Self.write(layouts, to: url)
+		} catch {
+			Logger.cycle.error("saving layouts to \(self.url.path) failed: \(error)")
+			delegate?.layoutsNotSaved(error)
+		}
+	}
+
+	/// Writes `layouts` to `url`. Encoding runs first, so a failure leaves the old file as it
+	/// was.
+	package static func write(
+		_ layouts: [String: RiftLayout<RememberedSlot>], to url: URL
+	) throws(SaveError) {
 		precondition(url.isFileURL, "layouts are kept in a file on disk")
+		let data: Data
 		do {
-			let data = try LayoutFile(displays: layouts).encoded()
+			data = try LayoutFile(displays: layouts).encoded()
+		} catch {
+			throw .encoding(String(describing: error))
+		}
+		do {
 			try FileManager.default.createDirectory(
 				at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
 			try data.write(to: url, options: .atomic)
 		} catch {
-			Logger.cycle.error("saving layouts to \(url.path) failed: \(error)")
+			throw .writing(String(describing: error))
 		}
 	}
 

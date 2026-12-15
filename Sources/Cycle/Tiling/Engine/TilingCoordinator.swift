@@ -15,6 +15,8 @@ protocol TilingCoordinatorDelegate: AnyObject {
 	func layoutChanged(_ display: String, _ layout: RiftLayout<CGWindowID>?)
 	/// The windows that don't fit their slots changed.
 	func unfitChanged(_ unfit: Set<CGWindowID>)
+	/// The remembered layouts couldn't be written to disk.
+	func layoutsNotSaved()
 }
 
 @MainActor
@@ -28,11 +30,9 @@ final class TilingCoordinator {
 	private let memory: LayoutMemory
 	let settings: Settings
 	let watcher = TiledWindowWatcher()
-	/// Awaited apps whose windows go back even with restoring off (a workspace's).
-	private var forcedRestores: Set<pid_t> = []
-	/// How many times each awaited app has been looked through for its windows.
-	private var looks: [pid_t: Int] = [:]
-	/// Apps a workspace is opening, by bundle id, until they've launched.
+	/// The apps awaited, and how often each has been looked through.
+	private var restoreWait = RestoreWait()
+	/// Apps a workspace is opening, by bundle id, until they've launched or failed to.
 	var workspaceLaunches: Set<String> = []
 	/// The grips' pending redraw.
 	var dividerWork: DispatchWorkItem?
@@ -46,10 +46,9 @@ final class TilingCoordinator {
 	var pendingLive: TilingBoard?
 	/// Recent tiling changes, newest last, for undo.
 	var history: [TilingChange] = []
-	/// The smallest size each app's windows have been seen to take (by bundle id); a zero
-	/// side isn't known. See +Fitting.
-	var minimumSizes: [String: CGSize] = [:]
-	/// Tiled windows bigger than their slot, which the board outlines.
+	/// How windows land in their slots, and the sizes their apps insist on. See +Fitting.
+	var fit = TilingFit()
+	/// Tiled windows that don't fit their slot, which the board outlines.
 	var unfit: Set<CGWindowID> = []
 
 	init(settings: Settings) {
@@ -59,6 +58,7 @@ final class TilingCoordinator {
 			remembered: settings.tilingRestoresLayouts ? memory.load() : [:],
 			fillsGaps: settings.tilingFillsGaps)
 		store.observer = self
+		memory.delegate = self
 		watcher.delegate = self
 		setUpDividers()
 		precondition(store.observer === self, "remembered layouts are saved")
@@ -128,7 +128,7 @@ final class TilingCoordinator {
 		guard store.forget(id) != nil else { return }
 		precondition(!store.tiledWindowIDs.contains(id), "the window is out of its layout")
 		unfit.remove(id)
-		watcher.keep(only: store.tiledWindowIDs)
+		keepTiledOnly()
 		precondition(!unfit.contains(id), "an untiled window isn't outlined")
 		delegate?.layoutChanged(display, store.layout(for: display))
 		guard settings.tilingFillsGaps else { return refreshDividersSoon() }
@@ -181,14 +181,13 @@ final class TilingCoordinator {
 		// come back) rather than gone, and the quit is announced after the windows close.
 		// A quit slower than this closes up the layout as for a closed window.
 		DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitGrace) { [weak self] in
-			guard let self, let pid = self.store.pid(of: id) else {
-				self?.closeTiled(id)
-				return
+			guard let self else { return }
+			let loss = self.store.loss(of: id) { pid in
+				NSRunningApplication(processIdentifier: pid)?.isTerminated == false
 			}
-			if NSRunningApplication(processIdentifier: pid)?.isTerminated ?? true {
-				self.appQuit(pid)
-			} else {
-				self.closeTiled(id)
+			switch loss {
+			case .window: self.closeTiled(id)
+			case .app(let pid): self.appQuit(pid)
 			}
 		}
 	}
@@ -206,10 +205,10 @@ final class TilingCoordinator {
 			MainActor.assumeIsolated {
 				guard let self else { return }
 				self.movedWork[id] = nil
-				if let frame = self.watcher.frame(of: id), !self.store.isWherePlaced(id, frame),
-					let display = self.store.forget(id)
+				if let frame = self.watcher.frame(of: id),
+					let display = self.store.windowMoved(id, to: frame)
 				{
-					self.watcher.keep(only: self.store.tiledWindowIDs)
+					self.keepTiledOnly()
 					self.delegate?.layoutChanged(display, self.store.layout(for: display))
 				}
 				self.refreshDividersSoon()
@@ -221,10 +220,18 @@ final class TilingCoordinator {
 		DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleTime, execute: work)
 	}
 
+	/// Stops watching and outlining windows that have left every layout.
+	func keepTiledOnly() {
+		let tiled = store.tiledWindowIDs
+		watcher.keep(only: tiled)
+		unfit.formIntersection(tiled)
+		precondition(unfit.isSubset(of: tiled), "only tiled windows are outlined")
+	}
+
 	private func closeTiled(_ id: CGWindowID) {
 		guard let display = store.windowClosed(id) else { return }
 		precondition(!store.tiledWindowIDs.contains(id), "a closed window leaves its layout")
-		watcher.keep(only: store.tiledWindowIDs)
+		keepTiledOnly()
 		precondition(!display.isEmpty, "a display has an ID")
 		delegate?.layoutChanged(display, store.layout(for: display))
 		guard settings.tilingFillsGaps else { return refreshDividersSoon() }
@@ -239,7 +246,7 @@ final class TilingCoordinator {
 		guard !displays.isEmpty else { return }
 		precondition(
 			store.tiledWindowIDs.allSatisfy { store.pid(of: $0) != pid }, "its windows are away")
-		watcher.keep(only: store.tiledWindowIDs)
+		keepTiledOnly()
 		for display in displays { delegate?.layoutChanged(display, store.layout(for: display)) }
 		guard settings.tilingFillsGaps else { return refreshDividersSoon() }
 		retileSoon(displays)
@@ -272,39 +279,33 @@ final class TilingCoordinator {
 	private func awaitWindows(of pid: pid_t, force: Bool) {
 		precondition(pid > 0, "only a running app has windows to wait for")
 		watcher.awaitWindows(of: pid)
-		if force { forcedRestores.insert(pid) }
+		// Too many apps awaited, or this one can't be watched: it's looked through just once.
+		if watcher.awaitedApps.contains(pid) { restoreWait.start(pid, force: force) }
 		restoreFromSnapshot(force: force)
 	}
 
 	private func stopAwaiting(_ pid: pid_t) {
 		watcher.stopAwaiting(pid)
-		forcedRestores.remove(pid)
-		looks[pid] = nil
+		restoreWait.stop(pid)
 		precondition(!watcher.awaitedApps.contains(pid), "the app is no longer awaited")
 	}
 
-	/// Stops waiting on apps with nothing left away, or looked through often enough: a
-	/// remembered window that was closed for good never comes back, and a browser retitles
-	/// windows all day.
+	/// Stops waiting on apps with nothing left away, or looked through often enough.
 	private func stopAwaitingRestored() {
-		for pid in watcher.awaitedApps {
+		let finished = restoreWait.finished { pid in
 			let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-			let away = bundleID.map(store.isAway) ?? false
-			if !away || looks[pid, default: 0] >= Self.looksMax { stopAwaiting(pid) }
+			return bundleID.map(store.isAway) ?? false
 		}
-		precondition(
-			looks.keys.allSatisfy(watcher.awaitedApps.contains), "looks are for awaited apps")
+		finished.forEach(stopAwaiting)
+		precondition(restoreWait.apps == watcher.awaitedApps, "each app awaited is watched")
 	}
-
-	/// The most times an awaited app is looked through before Cycle stops waiting on it.
-	private static let looksMax = 24
 
 	private func restoreFromSnapshot(force: Bool) {
 		guard force || settings.tilingRestoresLayouts, store.hasAwayWindows else {
 			return stopAwaitingRestored()
 		}
 		precondition(store.hasAwayWindows, "there's something to look for")
-		for pid in watcher.awaitedApps { looks[pid, default: 0] += 1 }
+		restoreWait.look()
 		loader.load(includeWindowless: false) { [weak self] snapshot in
 			MainActor.assumeIsolated { self?.restore(from: snapshot.windows, force: force) }
 		}
@@ -353,41 +354,31 @@ final class TilingCoordinator {
 		display: String? = nil, retry: Bool = true
 	) {
 		var board = board
-		if let display, retry, let layout = fitted(board, windows: windows) {
+		if let display, retry, let layout = fit.fitted(board, windows: windows) {
 			store.save(layout, for: display, windows: windows)
 			board.layout = store.layout(for: display)
 			delegate?.layoutChanged(display, board.layout)
 		}
-		let placements = Self.placements(for: board, windows: windows)
+		let placements = board.placements(of: windows)
 		guard !placements.isEmpty else { return refreshDividersSoon() }
 		precondition(
 			placements.allSatisfy { board.frames[$0.window.id] != nil }, "only tiled windows")
 		precondition(display == nil || board.layout != nil, "a display's board has its layout")
 		for placement in placements { watcher.watch(placement.window) }
 		tiler.place(placements, animation: animated ? WindowAnimation.current(settings) : nil) {
-			[weak self] placed in
+			[weak self] outcome in
 			guard let self else { return }
-			for (id, frame) in placed { self.store.recordPlacement(id, frame: frame) }
-			self.watcher.keep(only: self.store.tiledWindowIDs)
-			self.delegate?.windowsPlaced(Array(placed.keys))
+			for (id, frame) in outcome.frames { self.store.recordPlacement(id, frame: frame) }
+			self.keepTiledOnly()
+			self.delegate?.windowsPlaced(Array(outcome.frames.keys))
 			self.refreshDividersSoon()
 			if let display {
-				self.checkFit(placed, on: board, display: display, windows: windows, retry: retry)
+				self.checkFit(outcome, on: board, display: display, windows: windows, retry: retry)
+			} else if !outcome.refused.isEmpty {
+				self.unfit.formUnion(outcome.refused.intersection(self.store.tiledWindowIDs))
+				self.delegate?.unfitChanged(self.unfit)
 			}
 		}
-	}
-
-	static func placements(for board: TilingBoard, windows: [SwitcherWindow])
-		-> [(window: SwitcherWindow, frame: CGRect)]
-	{
-		let byID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-		let placements = board.frames.compactMap { id, frame in
-			byID[id].map { (window: $0, frame: frame) }
-		}
-		precondition(placements.count <= board.frames.count, "only tiled windows are placed")
-		precondition(
-			placements.allSatisfy { !TilingSlot.isPlaceholder($0.window.id) }, "no empty slot")
-		return placements
 	}
 
 	/// The board for `display` as it's laid out now, if the display is connected.
@@ -401,12 +392,14 @@ final class TilingCoordinator {
 	}
 }
 
-extension TilingCoordinator: TilingStoreObserver, TiledWindowWatcherDelegate {
+extension TilingCoordinator: TilingStoreObserver, TiledWindowWatcherDelegate, LayoutMemoryDelegate {
+	func layoutsNotSaved(_ error: LayoutMemory.SaveError) { delegate?.layoutsNotSaved() }
+
 	func rememberedChanged() {
 		memory.save(store.remembered)
 	}
 
 	func windowsAppeared(in pid: pid_t) {
-		restoreFromSnapshot(force: forcedRestores.contains(pid))
+		restoreFromSnapshot(force: restoreWait.isForced(pid))
 	}
 }
