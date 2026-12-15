@@ -1,4 +1,5 @@
-// P5 exception: `reverseMask` is a view modifier; it describes a view and holds no logic.
+// P5 exception (this file): `reverseMask` MAY go without assertions, because it only describes
+// a view, as a `body` does. It MUST NOT hold logic or change state.
 import CycleCore
 import SwiftUI
 

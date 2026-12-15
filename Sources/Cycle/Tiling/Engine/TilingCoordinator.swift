@@ -180,9 +180,10 @@ final class TilingCoordinator {
 	func windowDestroyed(_ id: CGWindowID) {
 		precondition(id != kCGNullWindowID, "a closed window had an ID")
 		precondition(Thread.isMainThread, "Accessibility notifications arrive on the main thread")
-		// P2 exception: windows also close when their app quits, which leaves them away (to
-		// come back) rather than gone, and the quit is announced after the windows close.
-		// A quit slower than this closes up the layout as for a closed window.
+		// P2 exception: this MAY wait a fixed time, because an app that quits closes its
+		// windows before it's announced as gone, and its windows are then away (to come back),
+		// not closed. What was lost MUST be worked out after the wait. A slower quit closes up
+		// the layout as for a closed window.
 		DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitGrace) { [weak self] in
 			guard let self else { return }
 			let loss = self.store.loss(of: id) { pid in

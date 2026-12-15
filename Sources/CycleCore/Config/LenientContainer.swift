@@ -6,7 +6,8 @@ import Synchronization
 /// a hand-edited file doesn't throw the rest away, but reported, so it isn't silent.
 package final class ConfigIssues: Sendable {
 	/// Where the decoder finds the collector.
-	// P7 exception: the initializer is failable in signature only; it takes any string.
+	// P7 exception: this unwrap MAY be forced, because the initializer is failable in signature
+	// only. The raw value MUST stay a literal.
 	// swift-format-ignore: NeverForceUnwrap
 	package static let key = CodingUserInfoKey(rawValue: "cycle.configIssues")!
 

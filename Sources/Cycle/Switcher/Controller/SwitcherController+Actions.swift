@@ -66,9 +66,9 @@ extension SwitcherController {
 	func refreshSoon() {
 		let thisGeneration = generation
 		precondition(phase == .active, "only a shown session is refreshed")
-		// P2 exception: the app takes a moment to apply minimize or hide, and reading at once
-		// sees the old state. Hide has an event, minimize an AX one per window; this one
-		// re-read covers both, and a late answer only leaves a card's flag stale.
+		// P2 exception: this re-read MAY wait a fixed time, because no one event covers both
+		// hide and minimize, and reading at once sees the old state. It MUST check that the
+		// same session is still shown. A slower app only leaves a card's flag stale.
 		DispatchQueue.main.asyncAfter(deadline: .now() + Self.appReactionTime) { [weak self] in
 			guard let self, self.phase == .active, self.generation == thisGeneration else {
 				return
@@ -104,8 +104,9 @@ extension SwitcherController {
 	func windowsMoved(_ ids: [CGWindowID]) {
 		let thisGeneration = generation
 		precondition(Set(ids).count == ids.count, "each moved window is listed once")
-		// P2 exception: apps redraw after a move, and no event says when they're done;
-		// capturing at once gets the old shape. A late redraw only leaves a stale preview.
+		// P2 exception: this capture MAY wait a fixed time, because no event says when an app
+		// has redrawn, and capturing at once gets the old shape. It MUST check that the same
+		// session is still shown. A slower redraw only leaves a stale preview.
 		DispatchQueue.main.asyncAfter(deadline: .now() + Self.appReactionTime) { [weak self] in
 			guard let self, self.phase == .active, self.generation == thisGeneration else {
 				return

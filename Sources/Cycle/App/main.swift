@@ -73,8 +73,11 @@ enum Diagnostics {
 		var captured = 0
 		let captureStart = ContinuousClock.now
 		cache.capture(ids, best: false, maxAge: 0) { _, _ in captured += 1 }
-		while captured < ids.count, captureStart.duration(to: .now) < .seconds(3) {
-			RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+		// The tracker's observers are on this run loop and point at it, unretained.
+		withExtendedLifetime(mru) {
+			while captured < ids.count, captureStart.duration(to: .now) < .seconds(3) {
+				RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+			}
 		}
 		precondition(captured <= ids.count, "each window is captured at most once")
 		print(

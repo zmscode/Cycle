@@ -23,7 +23,9 @@ extension NSScreen {
 	/// displays are arranged.
 	var displayUUID: String? {
 		guard let displayID,
-			// P9 exception: a Create function's result, owned by us, taken once.
+			// P9 exception: this call MAY return an unmanaged reference, because ColorSync
+			// isn't annotated for Swift. It MUST be taken retained, exactly once: a Create
+			// function hands over ownership.
 			let uuid = unsafe CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue()
 		else { return nil }
 		let name = CFUUIDCreateString(nil, uuid) as String

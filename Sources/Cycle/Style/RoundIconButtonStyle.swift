@@ -1,4 +1,5 @@
-// P5 exception: `makeBody` is this style's `body`; it describes a view and holds no logic.
+// P5 exception (this file): `makeBody` MAY go without assertions, because it only describes a
+// view, as a `body` does. It MUST NOT hold logic or change state.
 import CycleCore
 import SwiftUI
 

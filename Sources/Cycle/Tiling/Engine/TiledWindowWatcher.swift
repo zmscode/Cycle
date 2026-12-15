@@ -47,7 +47,9 @@ final class TiledWindowWatcher {
 		else { return }
 		let element = AXUIElementCreateApplication(pid)
 		let token = token(for: WatchKey(pid: pid, id: kCGNullWindowID))
-		// P9 exception: as in `watch`, the token is the refcon, kept alive by `awaiting`.
+		// P9 exception: the token MAY be passed as a raw pointer, because an AX notification
+		// carries its context no other way. It's unretained, so `awaiting` or `leftover` MUST
+		// hold the token while a notification is registered.
 		let refcon = unsafe Unmanaged.passUnretained(token).toOpaque()
 		var any = false
 		for name in Self.appearances {
@@ -80,8 +82,9 @@ final class TiledWindowWatcher {
 		// The token rides along as the refcon; `watched`, then `leftover` if they can't be
 		// removed, keeps it alive as long as the notifications are registered.
 		let token = token(for: WatchKey(pid: window.pid, id: window.id))
-		// P9 exception: an AX notification carries its context only as a raw pointer. The
-		// pointer is unretained; `watched` or `leftover` holds the token while it's registered.
+		// P9 exception: the token MAY be passed as a raw pointer, because an AX notification
+		// carries its context no other way. It's unretained, so `watched` or `leftover` MUST
+		// hold the token while a notification is registered.
 		let refcon = unsafe Unmanaged.passUnretained(token).toOpaque()
 		guard
 			unsafe frozen.add(
@@ -186,7 +189,9 @@ final class TiledWindowWatcher {
 		guard pid > 0 else { return nil }
 		precondition(observers[pid] == nil, "one observer per app")
 		var observer: AXObserver?
-		// P9 exception: the AX observer API takes a C callback, whose context is a raw pointer.
+		// P9 exception: this call MAY pass a C callback and a pointer, because AX observers
+		// have no other form. The callback MUST capture nothing: it finds its context through
+		// the refcon.
 		guard unsafe AXObserverCreate(pid, windowNotification, &observer) == .success,
 			let observer
 		else {
@@ -227,8 +232,9 @@ private func windowNotification(
 	precondition(Thread.isMainThread, "observers run on the main run loop")
 	precondition(CFGetTypeID(element) == AXUIElementGetTypeID(), "notifications come from elements")
 	let destroyed = (notification as String) == kAXUIElementDestroyedNotification
-	// P9 exception: the refcon is the token `watch` registered, which `watched` or
-	// `leftover` keeps alive while the notification is. The token is main-actor bound, so it may cross.
+	// P9 exception: the refcon MAY be read back as a token, because a C callback can't capture
+	// one. Every refcon registered with this callback MUST be a `WatchToken` that the watcher
+	// still holds, and the token MUST be used only on the main thread.
 	let token = unsafe Unmanaged<WatchToken>.fromOpaque(refcon).takeUnretainedValue()
 	MainActor.assumeIsolated {
 		if token.key.id == kCGNullWindowID {

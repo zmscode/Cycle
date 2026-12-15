@@ -8,9 +8,9 @@ import os
 // (see docs/FINDINGS.md). CGS* and _AX* resolve through CoreGraphics / ApplicationServices
 // and SLPS* through SkyLight, which Package.swift links from the SDK's private frameworks.
 //
-// P9 exception (this file): these are C functions with no header, declared here by name.
-// Their pointer parameters are what the window server's ABI takes; each call passes a
-// local Swift value for the call's duration only.
+// P9 exception (this file): these declarations MAY take raw pointers, because they're C
+// functions with no header, and that's what the window server's ABI takes. Each MUST match its
+// C symbol's parameters, and each call MUST pass pointers to locals only.
 // Each Swift name is the C symbol in lowerCamelCase; `@_silgen_name` binds the symbol.
 
 typealias CGSConnectionID = UInt32

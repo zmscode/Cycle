@@ -16,9 +16,9 @@ package protocol ConfigStoreDelegate: AnyObject {
 /// are picked up while Cycle runs. On first run the file is created from the settings
 /// Cycle used to keep in UserDefaults.
 ///
-/// P9 exception: `@unchecked Sendable`. The config and the bytes last seen are behind
-/// `lock`, since previews read the config off the main thread; everything else (the save,
-/// the file watches, the delegate) is touched only on main, which each use asserts.
+/// P9 exception: this class MAY be `@unchecked Sendable`, because previews read the config off
+/// the main thread and Swift can't check a lock. After `init`, `current`, `lastData` and
+/// `isUnsaved` MUST be used only behind `lock`, and everything else that changes only on main.
 package final class ConfigStore: @unchecked Sendable {
 	/// The folder holding `cycle.config` and Cycle's other files (remembered layouts).
 	package let directory: URL

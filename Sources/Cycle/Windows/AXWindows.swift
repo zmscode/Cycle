@@ -36,7 +36,9 @@ enum AXWindows {
 		guard let list: [AXUIElement] = app.attribute(kAXWindowsAttribute) else { return [] }
 		let entries: [Entry] = list.compactMap { element in
 			var wid: CGWindowID = 0
-			// P9 exception: the SPI writes the window's ID into a local.
+			// P9 exception: this call MAY take a pointer, because only this SPI gives an
+			// element's window ID. The ID MUST be used only after `.success`, and only when it
+			// isn't 0.
 			guard unsafe _AXUIElementGetWindow(element, &wid) == .success, wid != 0 else {
 				return nil
 			}

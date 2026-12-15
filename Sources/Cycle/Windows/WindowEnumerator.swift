@@ -182,7 +182,9 @@ enum WindowEnumerator {
 		for wid in ids {
 			let list = [NSNumber(value: wid)] as CFArray
 			guard
-				// P9 exception: a Copy SPI's result, owned by us, taken once.
+				// P9 exception: this call MAY return an unmanaged reference, because the SPI
+				// isn't annotated for Swift. It MUST be taken retained, exactly once: a Copy
+				// function hands over ownership.
 				let spaces = unsafe cgsCopySpacesForWindows(cid, 0x7, list)?.takeRetainedValue()
 					as? [NSNumber],
 				!spaces.isEmpty

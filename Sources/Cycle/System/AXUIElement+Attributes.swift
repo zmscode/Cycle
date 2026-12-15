@@ -1,6 +1,6 @@
-// P9 exception (this file): the AX C API reads into and out of caller memory through
-// pointers. Each pointer is to a local for the length of one call; the observer's refcon
-// is the caller's to keep alive (see TiledWindowWatcher and MRUTracker).
+// P9 exception (this file): these calls MAY take pointers, because the AX C API reads and
+// writes caller memory. Each pointer MUST be to a local, except an observer's refcon, which the
+// caller MUST keep alive while it's registered (see TiledWindowWatcher and MRUTracker).
 import ApplicationServices
 import CycleCore
 import os
@@ -24,7 +24,8 @@ extension AXUIElement {
 			let value, CFGetTypeID(value) == AXValueGetTypeID()
 		else { return nil }
 		var point = CGPoint.zero
-		// P7 exception: the guard matched the type ID to `AXValueGetTypeID()`.
+		// P7 exception: this cast MAY be forced, because a conditional cast to a CF type always
+		// succeeds and checks nothing. The guard above MUST have matched the type ID.
 		// swift-format-ignore: NeverForceUnwrap
 		let read = unsafe AXValueGetValue(value as! AXValue, .cgPoint, &point)
 		// Another app answers: a NaN or infinite position is refused, not trusted.
@@ -39,7 +40,8 @@ extension AXUIElement {
 			let value, CFGetTypeID(value) == AXValueGetTypeID()
 		else { return nil }
 		var size = CGSize.zero
-		// P7 exception: the guard matched the type ID to `AXValueGetTypeID()`.
+		// P7 exception: this cast MAY be forced, because a conditional cast to a CF type always
+		// succeeds and checks nothing. The guard above MUST have matched the type ID.
 		// swift-format-ignore: NeverForceUnwrap
 		let read = unsafe AXValueGetValue(value as! AXValue, .cgSize, &size)
 		// Another app answers: a size that isn't a finite, non-negative number is refused.

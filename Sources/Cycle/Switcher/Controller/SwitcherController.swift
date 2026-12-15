@@ -122,8 +122,9 @@ final class SwitcherController {
 		if AXIsProcessTrusted(), tap.start() { return }
 		precondition(!tap.isRunning, "a running tap needs no retry")
 		guard trustPoll == nil else { return }
-		// P2 exception: macOS announces no Accessibility grant, so this asks once a second
-		// until there is one. The check is one cheap call, and the timer stops with the grant.
+		// P2 exception: this timer MAY repeat with no limit, because macOS doesn't announce the
+		// Accessibility grant. It MUST stop once the tap starts, and each check MUST stay one
+		// cheap call.
 		trustPoll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
 			MainActor.assumeIsolated {
 				guard let self, AXIsProcessTrusted(), self.tap.start() else { return }

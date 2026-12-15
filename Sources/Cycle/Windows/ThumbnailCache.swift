@@ -107,7 +107,9 @@ final class ThumbnailCache: Sendable {
 	) -> PixelSamples? {
 		precondition(side > 0 && side <= 64, "samples are a small downscale")
 		guard
-			// P9 exception: `data: nil` passes no pointer; CoreGraphics allocates the buffer.
+			// P9 exception: this initializer MAY be called though it takes a raw pointer,
+			// because CoreGraphics has no safe one. `data` MUST stay nil, so the context
+			// allocates and owns its buffer.
 			let context = unsafe CGContext(
 				data: nil, width: side, height: side, bitsPerComponent: 8,
 				bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -153,7 +155,9 @@ final class ThumbnailCache: Sendable {
 		precondition(id != kCGNullWindowID, "only a real window is captured")
 		var wid = id
 		guard
-			// P9 exception: the SPI reads one window ID from a local and returns a +1 array.
+			// P9 exception: this call MAY take a pointer and return an unmanaged array, because
+			// the SPI has no other form. The count MUST be 1, for the one ID pointed at, and
+			// the array MUST be taken retained, exactly once.
 			let array = unsafe cgsHWCaptureWindowList(
 				cgsMainConnectionID(), &wid, 1, best ? CaptureFlags.best : CaptureFlags.nominal)?
 				.takeRetainedValue() as? [CGImage],
@@ -187,7 +191,9 @@ final class ThumbnailCache: Sendable {
 		let width = image.width
 		let height = image.height
 		guard
-			// P9 exception: `data: nil` passes no pointer; CoreGraphics allocates the buffer.
+			// P9 exception: this initializer MAY be called though it takes a raw pointer,
+			// because CoreGraphics has no safe one. `data` MUST stay nil, so the context
+			// allocates and owns its buffer.
 			let context = unsafe CGContext(
 				data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
 				space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
@@ -218,16 +224,9 @@ final class ThumbnailCache: Sendable {
 		guard let color = samples(of: image, side: 16, quality: .medium)?.dominant
 		else { return .gray }
 		let base = NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1)
-		var hue: CGFloat = 0
-		var sat: CGFloat = 0
-		var bri: CGFloat = 0
-		var alpha: CGFloat = 0
-		// P9 exception: AppKit writes the components into four locals.
-		unsafe base.usingColorSpace(.sRGB)?.getHue(
-			&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
-		let saturation = min(max(sat, 0.35), 0.75)
+		let saturation = min(max(base.saturationComponent, 0.35), 0.75)
 		precondition((0.35...0.75).contains(saturation), "the tint is never grey nor garish")
-		return NSColor(hue: hue, saturation: saturation, brightness: 0.55, alpha: 1)
+		return NSColor(hue: base.hueComponent, saturation: saturation, brightness: 0.55, alpha: 1)
 	}
 }
 

@@ -199,7 +199,8 @@ extension SwitcherController: KeyboardTapDelegate {
 	static func typedText(_ event: CGEvent) -> String? {
 		var length = 0
 		var chars = [UniChar](repeating: 0, count: 8)
-		// P9 exception: the event copies its text into a local buffer it's told the size of.
+		// P9 exception: this call MAY take pointers, because the event gives its text no other
+		// way. `maxStringLength` MUST be the buffer's own length.
 		unsafe event.keyboardGetUnicodeString(
 			maxStringLength: chars.count, actualStringLength: &length, unicodeString: &chars)
 		// The event says how much it filled; never read past the buffer whatever it says.

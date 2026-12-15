@@ -7,7 +7,9 @@ final class ClosureMenuItem: NSMenuItem {
 
 	init(_ title: String, systemImage: String? = nil, handler: @escaping () -> Void) {
 		self.handler = handler
-		// P8 exception: NSMenuItem calls back only through target–action.
+		// P8 exception: this item MAY be called through a selector, because NSMenuItem calls
+		// back only through target–action. The target MUST be the item itself, and `run` MUST
+		// take no arguments.
 		super.init(title: title, action: #selector(run), keyEquivalent: "")
 		target = self
 		precondition(!title.isEmpty, "a menu item has a title")

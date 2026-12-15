@@ -28,14 +28,15 @@ final class KeyboardTap {
 			| (1 << CGEventType.scrollWheel.rawValue)
 			// A right-click outside the switcher undoes the last tiling change.
 			| (1 << CGEventType.rightMouseDown.rawValue)
-		// P9 exception: an event tap hands events over as unmanaged references and carries
-		// its context as a raw pointer. The context is this tap, passed unretained; the tap
-		// lives as long as Cycle, and `stop` removes the run loop source before it goes.
+		// P9 exception: this callback MAY use unmanaged references and a raw pointer, because
+		// an event tap hands over its events and context no other way. The context is this tap,
+		// unretained, so the tap MUST stay alive until `stop` has removed the run loop source.
 		let callback: CGEventTapCallBack = { _, type, event, refcon in
 			guard let refcon = unsafe refcon else { return unsafe Unmanaged.passUnretained(event) }
 			let me = unsafe Unmanaged<KeyboardTap>.fromOpaque(refcon).takeUnretainedValue()
-			// P9 exception: the tap is on the main run loop, so the event never leaves the
-			// main thread; Swift can't see that through a C callback.
+			// P9 exception: the event MAY skip Swift's isolation check, because Swift can't see
+			// through a C callback that it stays on the main thread. The tap's source MUST be
+			// on the main run loop only.
 			nonisolated(unsafe) let event = event
 			let consumed = MainActor.assumeIsolated { unsafe me.handle(type, event) }
 			if consumed { return nil }

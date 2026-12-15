@@ -96,7 +96,8 @@ final class MRUTracker {
 		app.setTimeout(0.1)
 		guard let window: AXUIElement = app.attribute(kAXFocusedWindowAttribute) else { return }
 		var wid: CGWindowID = 0
-		// P9 exception: the SPI writes the window's ID into a local.
+		// P9 exception: this call MAY take a pointer, because only this SPI gives an element's
+		// window ID. The ID MUST be used only after `.success`, and only when it isn't 0.
 		if unsafe _AXUIElementGetWindow(window, &wid) == .success, wid != 0 { touch(wid) }
 		precondition(wid == 0 || uses.contains(wid), "a focused window counts as used")
 	}
@@ -109,8 +110,9 @@ final class MRUTracker {
 		var observer: AXObserver?
 		let callback: AXObserverCallback = { _, element, _, refcon in
 			guard let refcon = unsafe refcon else { return }
-			// P9 exception: the refcon is this tracker, passed unretained below; the tracker
-			// lives as long as Cycle and removes its observers before it goes.
+			// P9 exception: the refcon MAY be read back as the tracker, because a C callback
+			// can't capture it. It's passed unretained below, so the tracker MUST stay alive
+			// as long as the main run loop runs.
 			let tracker = unsafe Unmanaged<MRUTracker>.fromOpaque(refcon).takeUnretainedValue()
 			var wid: CGWindowID = 0
 			var target = element
@@ -122,7 +124,9 @@ final class MRUTracker {
 				tracker.touch(wid)
 			}
 		}
-		// P9 exception: the AX observer API takes a C callback, whose context is a raw pointer.
+		// P9 exception: this call MAY pass a C callback and a pointer, because AX observers
+		// have no other form. The callback MUST capture nothing: it finds its context through
+		// the refcon.
 		guard unsafe AXObserverCreate(pid, callback, &observer) == .success, let observer else {
 			return
 		}

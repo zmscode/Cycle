@@ -181,14 +181,18 @@ private final class Move {
 
 	private static func set(_ ax: AXUIElement, size: CGSize) -> Bool {
 		var size = size
-		// P9 exception: AXValueCreate copies the local it's pointed at.
+		// P9 exception: this call MAY take a raw pointer, because `AXValueCreate` has no other
+		// form. It MUST point to a local of the type named in the first argument, which is
+		// copied.
 		guard let value = unsafe AXValueCreate(.cgSize, &size) else { return false }
 		return ax.set(kAXSizeAttribute, to: value)
 	}
 
 	private static func set(_ ax: AXUIElement, position: CGPoint) -> Bool {
 		var position = position
-		// P9 exception: AXValueCreate copies the local it's pointed at.
+		// P9 exception: this call MAY take a raw pointer, because `AXValueCreate` has no other
+		// form. It MUST point to a local of the type named in the first argument, which is
+		// copied.
 		guard let value = unsafe AXValueCreate(.cgPoint, &position) else { return false }
 		return ax.set(kAXPositionAttribute, to: value)
 	}

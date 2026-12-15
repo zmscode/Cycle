@@ -8,8 +8,8 @@ enum Announcement {
 	static func post(_ text: String) {
 		let line = text.singleLine
 		guard !line.isEmpty else { return }
-		// P9 exception: AppKit marks the whole NSAccessibility namespace unsafe; this call
-		// passes only Swift values, no pointers.
+		// P9 exception: this call MAY be `unsafe`, because AppKit marks the whole
+		// NSAccessibility namespace so. It MUST pass only Swift values, no pointers.
 		unsafe NSAccessibility.post(
 			element: NSApplication.shared, notification: .announcementRequested,
 			userInfo: [
