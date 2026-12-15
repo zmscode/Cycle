@@ -11,7 +11,7 @@ import CycleCore
 /// 3. `CGSCopySpacesForWindows` to tell windows on other Spaces apart.
 enum WindowEnumerator {
 	/// Unsorted windows plus their window-server z-order, safe to build off the main thread.
-	struct Snapshot: @unchecked Sendable {
+	struct Snapshot: Sendable {
 		let windows: [SwitcherWindow]
 		let zOrder: [CGWindowID: Int]
 		/// When reading began: a window used later may be missing from it.
@@ -43,11 +43,12 @@ enum WindowEnumerator {
 	nonisolated static func collect(includeWindowless: Bool) -> Snapshot {
 		let readAt = Date.timeIntervalSinceReferenceDate
 		let ownPID = ProcessInfo.processInfo.processIdentifier
+		// Each app's process is read once, here: an app that quits reports -1 from then on.
 		let apps = NSWorkspace.shared.runningApplications.filter {
-			$0.activationPolicy == .regular && $0.processIdentifier != ownPID && !$0.isTerminated
-		}
+			$0.activationPolicy == .regular && !$0.isTerminated
+		}.map { (pid: $0.processIdentifier, app: $0) }.filter { $0.pid > 0 && $0.pid != ownPID }
 		let appsByPID = Dictionary(
-			apps.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { a, _ in a })
+			apps.map { ($0.pid, $0.app) }, uniquingKeysWith: { a, _ in a })
 		// 1. Window-server view, front to back.
 		let server = serverWindows(of: appsByPID)
 		// 2. AX windows per app, concurrently with a short messaging timeout so one hung app
@@ -57,17 +58,15 @@ enum WindowEnumerator {
 		let visible = Set(
 			WindowServer.windows([.optionOnScreenOnly, .excludeDesktopElements]).map(\.id))
 		var windows = currentSpaceWindows(
-			axResults, apps: appsByPID, server: server.entries, visible: visible)
+			axResults, apps: appsByPID, server: server.entries, visible: visible,
+			readAt: readAt)
 		windows += otherSpaceWindows(
 			apps: appsByPID, server: server.entries,
-			skipping: Set(windows.map(\.id)).union(visible))
+			skipping: Set(windows.map(\.id)).union(visible), readAt: readAt)
 		if includeWindowless {
 			let withWindows = Set(windows.map(\.pid))
-			// An app that has already quit reports pid -1.
-			windows += apps.filter {
-				$0.processIdentifier > 0 && !withWindows.contains($0.processIdentifier)
-			}
-			.map(windowless)
+			windows += appsByPID.filter { !withWindows.contains($0.key) }
+				.map { windowless($0.value, pid: $0.key, readAt: readAt) }
 		}
 		precondition(Set(windows.map(\.id)).count == windows.count, "each window is listed once")
 		precondition(windows.allSatisfy { $0.pid != ownPID }, "Cycle never lists itself")
@@ -94,7 +93,7 @@ enum WindowEnumerator {
 	/// The windows AX sees: every window on the current Space, minimized ones included.
 	private static func currentSpaceWindows(
 		_ axResults: [pid_t: [AXWindows.Entry]], apps: [pid_t: NSRunningApplication],
-		server: [CGWindowID: ServerWindow], visible: Set<CGWindowID>
+		server: [CGWindowID: ServerWindow], visible: Set<CGWindowID>, readAt: TimeInterval
 	) -> [SwitcherWindow] {
 		var windows: [SwitcherWindow] = []
 		var seen = Set<CGWindowID>()
@@ -119,7 +118,8 @@ enum WindowEnumerator {
 						isAppHidden: app.isHidden,
 						isOnOtherSpace: isElsewhere,
 						isWindowless: false,
-						isDialog: ax.isDialog
+						isDialog: ax.isDialog,
+						readAt: readAt
 					))
 			}
 		}
@@ -132,7 +132,7 @@ enum WindowEnumerator {
 	/// window server still lists them; keep those that sit in a real user Space.
 	private static func otherSpaceWindows(
 		apps: [pid_t: NSRunningApplication], server: [CGWindowID: ServerWindow],
-		skipping listed: Set<CGWindowID>
+		skipping listed: Set<CGWindowID>, readAt: TimeInterval
 	) -> [SwitcherWindow] {
 		let candidates = server.keys.filter { !listed.contains($0) }
 		let spaced = Self.windowsInSomeSpace(Array(candidates))
@@ -152,7 +152,8 @@ enum WindowEnumerator {
 					id: wid, pid: entry.pid, appName: app.localizedName ?? "",
 					bundleID: app.bundleIdentifier,
 					title: title, bounds: bounds, axElement: nil, isMinimized: false,
-					isAppHidden: app.isHidden, isOnOtherSpace: true, isWindowless: false
+					isAppHidden: app.isHidden, isOnOtherSpace: true, isWindowless: false,
+					readAt: readAt
 				))
 		}
 		precondition(windows.count <= candidates.count, "only candidates are kept")
@@ -161,8 +162,9 @@ enum WindowEnumerator {
 	}
 
 	/// A card for an app with no windows, under an ID no real window uses.
-	private static func windowless(_ app: NSRunningApplication) -> SwitcherWindow {
-		let pid = app.processIdentifier
+	private static func windowless(
+		_ app: NSRunningApplication, pid: pid_t, readAt: TimeInterval
+	) -> SwitcherWindow {
 		precondition(pid > 0, "a running app has a process")
 		let id = CGWindowID(UInt32.max - UInt32(truncatingIfNeeded: pid))
 		precondition(id != kCGNullWindowID, "the ID counts down from the top, away from 0")
@@ -170,7 +172,7 @@ enum WindowEnumerator {
 			id: id, pid: pid, appName: app.localizedName ?? "",
 			bundleID: app.bundleIdentifier,
 			title: "", bounds: .zero, axElement: nil, isMinimized: false,
-			isAppHidden: app.isHidden, isOnOtherSpace: false, isWindowless: true)
+			isAppHidden: app.isHidden, isOnOtherSpace: false, isWindowless: true, readAt: readAt)
 	}
 
 	private static func windowsInSomeSpace(_ ids: [CGWindowID]) -> Set<CGWindowID> {

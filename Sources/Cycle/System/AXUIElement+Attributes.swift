@@ -89,7 +89,7 @@ extension AXUIElement {
 
 	/// How long a message to this element's app may take before giving up.
 	func setTimeout(_ seconds: Float) {
-		precondition(seconds > 0, "a zero timeout means the six-second default")
+		precondition(seconds > 0, "a zero timeout means the system's default")
 		let result = AXUIElementSetMessagingTimeout(self, seconds)
 		if result != .success {
 			Logger.cycle.debug("setting a timeout failed: AXError \(result.rawValue)")
@@ -109,10 +109,15 @@ extension AXObserver {
 	}
 
 	/// Stops listening for `name`. An element that has already gone counts as success.
-	func remove(_ name: String, on element: AXUIElement) {
+	func remove(_ name: String, on element: AXUIElement) -> Bool {
 		let result = AXObserverRemoveNotification(self, element, name as CFString)
-		if result != .success, result != .invalidUIElement, result != .notificationNotRegistered {
+		guard
+			result == .success || result == .invalidUIElement
+				|| result == .notificationNotRegistered
+		else {
 			Logger.cycle.debug("unobserving \(name) failed: AXError \(result.rawValue)")
+			return false
 		}
+		return true
 	}
 }

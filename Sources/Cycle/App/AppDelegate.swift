@@ -36,12 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 		{
 			controller.applyWorkspace(named: arguments[index + 1])
 		}
-		// `--settings` opens the settings panel at launch (for checking its layout).
+		// `--settings` opens the settings panel at launch.
 		if CommandLine.arguments.contains("--settings") {
-			// P2 exception: a debugging flag; the panel opens after launch has settled.
-			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-				self?.controller.settingsPanel.showStandalone()
-			}
+			controller.settingsPanel.showStandalone()
 		}
 	}
 

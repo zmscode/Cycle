@@ -45,6 +45,9 @@ extension SwitcherController {
 		precondition(index <= windows.count, "the selection is in the list or the list is empty")
 		state.allWindows.removeAll(where: predicate)
 		state.windows.removeAll(where: predicate)
+		let left = Set(state.allWindows.map(\.id))
+		state.images = state.images.filter { left.contains($0.key) }
+		state.tints = state.tints.filter { left.contains($0.key) }
 		if state.allWindows.isEmpty {
 			cancel()
 			return

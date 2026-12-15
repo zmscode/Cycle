@@ -95,8 +95,8 @@ package struct TilingFit {
 	package static func making(room needs: [CGWindowID: CGSize], on board: TilingBoard)
 		-> RiftLayout<CGWindowID>?
 	{
-		guard var layout = board.layout, !needs.isEmpty else { return nil }
-		precondition(board.tileArea.width > 0, "the board has room to share")
+		guard var layout = board.layout, !needs.isEmpty, board.tileArea.width > 0
+		else { return nil }
 		let original = layout
 		for (id, need) in needs.sorted(by: { $0.key < $1.key }) {
 			for axis in [RiftAxis.horizontal, .vertical] {

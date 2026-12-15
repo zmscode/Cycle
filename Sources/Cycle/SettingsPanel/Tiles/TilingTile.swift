@@ -13,6 +13,8 @@ struct TilingTile: View {
 	let onResize: () -> Void
 
 	@State private var draft: PresetDraft?
+	/// The panel's refit after the editor opens or closes, once the tile has its new height.
+	@State private var refit: Task<Void, Never>?
 	@Environment(\.accessibilityReduceMotion) private var reduceMotion
 
 	var body: some View {
@@ -40,7 +42,11 @@ struct TilingTile: View {
 				}
 			}
 		}
-		.onChange(of: draft == nil) { Task { @MainActor in onResize() } }
+		.onChange(of: draft == nil) {
+			refit?.cancel()
+			refit = Task { @MainActor in if !Task.isCancelled { onResize() } }
+		}
+		.onDisappear { refit?.cancel() }
 	}
 
 	private var options: some View {

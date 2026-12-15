@@ -44,8 +44,8 @@ final class TilingCoordinator {
 	/// A live placement is running; the next waits here rather than queueing up.
 	var isPlacingLive = false
 	var pendingLive: TilingBoard?
-	/// Recent tiling changes, newest last, for undo.
-	var history: [TilingChange] = []
+	/// Recent tiling changes, for undo.
+	var history = TilingHistory()
 	/// How windows land in their slots, and the sizes their apps insist on. See +Fitting.
 	var fit = TilingFit()
 	/// Tiled windows that don't fit their slot, which the board outlines.
@@ -358,7 +358,7 @@ final class TilingCoordinator {
 	) {
 		var board = board
 		if let display, retry, let layout = fit.fitted(board, windows: windows) {
-			store.save(layout, for: display, windows: windows)
+			_ = store.save(layout, for: display, windows: windows)
 			board.layout = store.layout(for: display)
 			delegate?.layoutChanged(display, board.layout)
 		}
@@ -368,10 +368,13 @@ final class TilingCoordinator {
 			placements.allSatisfy { board.frames[$0.window.id] != nil }, "only tiled windows")
 		precondition(display == nil || board.layout != nil, "a display's board has its layout")
 		for placement in placements { watcher.watch(placement.window) }
+		let number = store.startPlacing(placements.map(\.window.id))
 		tiler.place(placements, animation: animated ? WindowAnimation.current(settings) : nil) {
 			[weak self] outcome in
 			guard let self else { return }
-			for (id, frame) in outcome.frames { self.store.recordPlacement(id, frame: frame) }
+			for (id, frame) in outcome.frames {
+				self.store.recordPlacement(id, frame: frame, from: number)
+			}
 			self.keepTiledOnly()
 			self.delegate?.windowsPlaced(Array(outcome.frames.keys))
 			self.refreshDividersSoon()

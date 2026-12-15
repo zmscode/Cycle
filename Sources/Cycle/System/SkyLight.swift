@@ -55,7 +55,6 @@ enum SkyLight {
 	private static let userGenerated: UInt32 = 0x200
 
 	/// Brings `pid` forward with `windowID` as its front window, switching Spaces if needed.
-	@discardableResult
 	static func setFrontProcess(pid: pid_t, windowID: CGWindowID) -> Bool {
 		precondition(pid > 0, "only a running process can come forward")
 		precondition(windowID != kCGNullWindowID, "a windowless app is activated instead")

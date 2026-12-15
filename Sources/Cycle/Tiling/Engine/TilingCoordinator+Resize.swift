@@ -14,9 +14,7 @@ extension TilingCoordinator {
 				pointer: pointer, options: settings.tilingOptions)
 		else { return }
 		precondition(layout.paneIDs.count >= 2, "a layout with a divider has two windows")
-		record(display, label: "Resize")
 		resize = session
-		precondition(history.last?.display == display, "the drag can be undone")
 		loader.load(includeWindowless: false) { [weak self] snapshot in
 			MainActor.assumeIsolated { self?.resize?.windows = snapshot.windows }
 		}
@@ -35,32 +33,41 @@ extension TilingCoordinator {
 		placeLive(session.board)
 	}
 
+	/// Saves the drag: the grip was let go, or went away (the switcher closed, or its split
+	/// did). The layout may have changed meanwhile (a window closed, an undo), so the dragged
+	/// dividers are moved on the layout as it is now.
 	func endResize() {
 		guard let session = resize else { return }
 		resize = nil
+		pendingLive = nil
+		let display = session.display
+		let current = store.layout(for: display)
 		precondition(resize == nil, "the drag is over")
-		guard let layout = session.board.layout else { return }
-		precondition(!history.isEmpty, "the drag's start was recorded")
+		// The display isn't laid out any more.
+		guard let current else { return refreshDividersSoon() }
+		let layout = session.applied(to: current)
+		precondition(layout.paneIDs == current.paneIDs, "a divider drag moves no window")
 		// Nothing moved: no change to undo.
-		if layout == store.layout(for: session.display) { history.removeLast() }
-		store.save(layout, for: session.display, windows: session.windows ?? [])
-		delegate?.layoutChanged(session.display, store.layout(for: session.display))
-		if let windows = session.windows {
-			pendingLive = nil
-			place(session.board, windows: windows, animated: false)
+		if layout != current {
+			record(display, label: "Resize")
+			_ = store.save(layout, for: display, windows: session.windows ?? [])
+		}
+		delegate?.layoutChanged(display, store.layout(for: display))
+		if let windows = session.windows, let board = board(for: display)?.board {
+			place(board, windows: windows, animated: false)
 		} else {
-			retileSoon([session.display])
+			retileSoon([display])
 		}
 	}
 
 	/// Double-click on a divider: back to an even split.
 	func resetDivider(display: String, splitID: UUID) {
-		guard let layout = store.layout(for: display),
+		guard resize == nil, let layout = store.layout(for: display),
 			let even = layout.settingPosition(0.5, ofSplit: splitID), even != layout,
 			let screen = NSScreen.screen(uuid: display)
 		else { return }
 		precondition(even.paneIDs == layout.paneIDs, "evening up moves no window")
-		precondition(resize == nil || resize?.display != display, "not mid-drag on this display")
+		precondition(resize == nil, "not mid-drag")
 		apply(
 			even,
 			on: TilingBoard.offscreen(on: screen, layout: even, options: settings.tilingOptions),
@@ -92,8 +99,11 @@ extension TilingCoordinator {
 			let placements = board.placements(of: windows)
 			precondition(placements.count <= windows.count, "only open windows are placed")
 			// A window that wouldn't move is checked, and outlined, by the drop's own placement.
+			let number = store.startPlacing(placements.map(\.window.id))
 			let outcome = await tiler.place(placements)
-			for (id, frame) in outcome.frames { store.recordPlacement(id, frame: frame) }
+			for (id, frame) in outcome.frames {
+				store.recordPlacement(id, frame: frame, from: number)
+			}
 		}
 		isPlacingLive = false
 	}

@@ -17,7 +17,7 @@ final class KeyboardTap {
 
 	var isRunning: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
 
-	@discardableResult
+	/// Returns whether the tap is in place; it needs the Accessibility grant.
 	func start() -> Bool {
 		guard tap == nil else { return true }
 		precondition(source == nil, "a run loop source only exists with its tap")

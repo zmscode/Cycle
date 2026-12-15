@@ -17,10 +17,13 @@ extension TilingCoordinator {
 		unfit.subtract(check.fitting)
 		unfit.formUnion(check.tooBig)
 		precondition(unfit.isDisjoint(with: check.fitting), "a window that fits isn't outlined")
-		if let layout = TilingFit.making(room: check.needs, on: board),
+		// Laid out afresh while these windows moved: room is made from the newer layout, when
+		// its own placement lands. Saving one made from this board would undo the change.
+		let isCurrent = store.layout(for: display) == board.layout
+		if isCurrent, let layout = TilingFit.making(room: check.needs, on: board),
 			let screen = NSScreen.screen(uuid: display)
 		{
-			store.save(layout, for: display, windows: windows)
+			_ = store.save(layout, for: display, windows: windows)
 			let refitted = TilingBoard.offscreen(
 				on: screen, layout: store.layout(for: display), options: settings.tilingOptions)
 			delegate?.layoutChanged(display, refitted.layout)
@@ -28,6 +31,7 @@ extension TilingCoordinator {
 		} else {
 			unfit.formUnion(check.needs.keys)
 		}
+		unfit.formIntersection(store.tiledWindowIDs)
 		delegate?.unfitChanged(unfit)
 	}
 }

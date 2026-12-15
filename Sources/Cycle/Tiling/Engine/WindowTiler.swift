@@ -19,7 +19,7 @@ struct PlacementOutcome: Sendable {
 ///
 /// With an animation, every window glides together in small steps; a window whose app
 /// is slow to answer skips straight to its final frame rather than holding up the rest.
-final class WindowTiler: @unchecked Sendable {
+final class WindowTiler: Sendable {
 	private let queue = DispatchQueue(label: "Cycle.tile", qos: .userInteractive)
 
 	/// Places each window, then reports where each actually ended up, on main.

@@ -65,7 +65,7 @@ struct WorkspacesTile: View {
 	}
 
 	private var trimmedName: String {
-		name.trimmingCharacters(in: .whitespacesAndNewlines)
+		name.singleLine
 	}
 
 	/// The name used when none is typed: "Workspace 1", "Workspace 2"…, the first free.
@@ -115,7 +115,6 @@ struct WorkspacesTile: View {
 	private func show(_ text: String) {
 		precondition(!text.isEmpty, "a note says something")
 		withAnimation { note = text }
-		precondition(!text.contains("\n"), "a note is one line")
 		Announcement.post(text)
 	}
 }

@@ -12,6 +12,10 @@ package enum LayoutProblem: Error, Equatable {
 	case repeatedSplit
 	/// A split's position isn't from 0 to 1.
 	case badPosition
+	/// A workspace that lays out no display.
+	case noDisplays
+	/// A workspace with the same window on two displays.
+	case repeatedWindow
 }
 
 extension RiftLayout where PaneID == RememberedSlot {

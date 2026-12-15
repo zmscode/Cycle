@@ -9,8 +9,27 @@ package struct Workspace: Codable, Equatable, Identifiable {
 	package var name: String
 	package var displays: [String: RiftLayout<RememberedSlot>]
 
+	private static func newID() -> String { "workspace-" + UUID().uuidString.lowercased() }
+
+	/// The workspace as read from a file, which can be edited by hand: it needs a display, and
+	/// layouts that can be shown together. A missing name gets one, and a missing or repeated
+	/// ID a new one.
+	package func checked(taken: inout Set<String>) throws(LayoutProblem) -> Workspace {
+		guard !displays.isEmpty else { throw .noDisplays }
+		for layout in displays.values { try layout.check() }
+		let windows = windows
+		guard Set(windows).count == windows.count else { throw .repeatedWindow }
+		var result = self
+		result.name = name.singleLine
+		if result.name.isEmpty { result.name = "Workspace" }
+		if id.isEmpty || taken.contains(id) { result.id = Self.newID() }
+		taken.insert(result.id)
+		precondition(!result.name.isEmpty && !result.id.isEmpty, "it has a name and an ID")
+		return result
+	}
+
 	package init(name: String, displays: [String: RiftLayout<RememberedSlot>]) {
-		id = "workspace-" + UUID().uuidString.lowercased()
+		id = Self.newID()
 		self.name = name
 		self.displays = displays
 	}

@@ -20,6 +20,8 @@ final class DividerHandles {
 	private let style: DividerHandleStyle
 	private var panels: [UUID: DividerHandlePanel] = [:]
 	private var items: [UUID: DividerHandleItem] = [:]
+	/// The split whose grip is being dragged.
+	private var dragged: UUID?
 
 	init(style: DividerHandleStyle) {
 		self.style = style
@@ -48,6 +50,11 @@ final class DividerHandles {
 			}
 		}
 		precondition(panels.count == items.count, "every grip has its item")
+		// A grip that's gone never hears the mouse let go, so its drag ends here.
+		if let dragged, panels[dragged] == nil {
+			self.dragged = nil
+			delegate?.dividerEnded()
+		}
 	}
 
 	func hideAll() {
@@ -68,12 +75,16 @@ final class DividerHandles {
 extension DividerHandles: DividerGripOwner {
 	func gripBegan(_ grip: DividerHandleView, at pointer: CGPoint) {
 		guard let item = item(for: grip) else { return }
+		dragged = item.splitID
 		delegate?.dividerBegan(item, at: pointer)
 	}
 
 	func gripMoved(to pointer: CGPoint) { delegate?.dividerMoved(to: pointer) }
 
-	func gripEnded() { delegate?.dividerEnded() }
+	func gripEnded() {
+		dragged = nil
+		delegate?.dividerEnded()
+	}
 
 	func gripReset(_ grip: DividerHandleView) {
 		guard let item = item(for: grip) else { return }

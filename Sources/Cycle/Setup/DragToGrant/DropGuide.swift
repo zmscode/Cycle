@@ -8,6 +8,8 @@ import SwiftUI
 @MainActor
 final class DropGuide {
 	private var panels: [NSPanel] = []
+	/// The last guide fading out. Its panels are never shown again, so it's left to finish.
+	private var fadeOut: Task<Void, Never>?
 
 	func show(target: SystemSettingsWindow) {
 		precondition(!target.frame.isEmpty, "the guide frames a window")
@@ -42,7 +44,8 @@ final class DropGuide {
 		let old = panels
 		precondition(old.allSatisfy(\.ignoresMouseEvents), "the guide never takes the drop")
 		panels = []
-		Task { @MainActor in
+		guard !old.isEmpty else { return }
+		fadeOut = Task { @MainActor in
 			await NSAnimationContext.runAnimationGroup { context in
 				context.duration = 0.18
 				for panel in old { panel.animator().alphaValue = 0 }

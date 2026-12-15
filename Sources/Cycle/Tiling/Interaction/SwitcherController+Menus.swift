@@ -97,7 +97,8 @@ extension SwitcherController {
 		return item
 	}
 
-	/// "Move to Display ▸", one item per other display, with two or more displays.
+	/// "Move to Display ▸", one item per other display, with two or more displays. A window
+	/// laid out on a display that's been unplugged can go to any of them.
 	private func moveToDisplayItem(for id: CGWindowID) -> NSMenuItem? {
 		let current =
 			tiling.store.display(of: id)
@@ -106,8 +107,6 @@ extension SwitcherController {
 			}?.displayUUID
 		let others = NSScreen.screens.filter { $0.displayUUID != nil && $0.displayUUID != current }
 		guard NSScreen.screens.count > 1, !others.isEmpty else { return nil }
-		precondition(
-			others.count < NSScreen.screens.count || current == nil, "not to its own display")
 		let item = NSMenuItem(title: "Move to Display", action: nil, keyEquivalent: "")
 		item.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: nil)
 		let submenu = NSMenu()

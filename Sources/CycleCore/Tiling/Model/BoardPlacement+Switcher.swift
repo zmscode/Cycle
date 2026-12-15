@@ -3,7 +3,8 @@ import CoreGraphics
 extension BoardPlacement {
 	/// The board's placement for a screen with `frame` and `visible` area (AppKit
 	/// coordinates) and the switcher at `switcher`, picturing a display whose visible area is
-	/// `pictured` (the same screen, unless another display was picked mid-drag).
+	/// `pictured` (the same screen, unless another display was picked mid-drag). Presets that
+	/// don't fit in a row under the board are left off it.
 	package static func below(
 		switcher: CGRect, frame: CGRect, visible: CGRect, pictured: CGRect? = nil,
 		presets: [TilingPreset]
@@ -19,6 +20,7 @@ extension BoardPlacement {
 		let height = width * aspect
 		let padding = Theme.Tiling.boardPadding
 		let header = Theme.Tiling.boardHeaderHeight
+		let presets = Array(presets.prefix(chipsMax(boardWidth: width)))
 		let chip = chipSize(count: presets.count, boardWidth: width, aspect: aspect)
 		let chipsHeight =
 			presets.isEmpty ? 0 : Theme.Tiling.chipsGap + chip.height + Theme.Tiling.chipLabelHeight
@@ -61,12 +63,21 @@ extension BoardPlacement {
 		return CGPoint(x: x, y: y)
 	}
 
+	/// How many preset chips fit in a row as wide as the board.
+	private static func chipsMax(boardWidth: CGFloat) -> Int {
+		let spacing = Theme.Tiling.chipSpacing
+		let each = Theme.Tiling.chipMinWidth + spacing
+		precondition(each > 0, "a chip takes some room")
+		return max(Int((boardWidth + spacing) / each), 0)
+	}
+
 	/// How big each of `count` preset chips is, in a row as wide as the board.
 	private static func chipSize(count: Int, boardWidth: CGFloat, aspect: CGFloat) -> CGSize {
 		precondition(count >= 0, "a count is never negative")
 		guard count > 0 else { return .zero }
 		let spacing = Theme.Tiling.chipSpacing * CGFloat(count - 1)
 		let width = min(Theme.Tiling.chipMaxWidth, (boardWidth - spacing) / CGFloat(count))
+		precondition(width >= Theme.Tiling.chipMinWidth - 0.01, "only chips that fit are shown")
 		return CGSize(width: width, height: width * aspect)
 	}
 

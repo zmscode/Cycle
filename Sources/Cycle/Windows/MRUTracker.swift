@@ -9,6 +9,8 @@ import CycleCore
 final class MRUTracker {
 	private var uses = UseOrder()
 	private var observers: [pid_t: AXObserver] = [:]
+	/// Apps that let a call time out; they're tried again when next activated.
+	private var frozen = FrozenApps()
 	private var workspaceTokens: [NSObjectProtocol] = []
 
 	func start() {
@@ -22,9 +24,12 @@ final class MRUTracker {
 					let app = note.userInfo?[NSWorkspace.applicationUserInfoKey]
 						as? NSRunningApplication
 				else { return }
+				let pid = app.processIdentifier
+				// An app that has already quit reports -1.
+				guard pid > 0 else { return }
 				MainActor.assumeIsolated {
-					self?.observe(app)
-					self?.touchFocusedWindow(of: app.processIdentifier)
+					self?.observe(pid)
+					self?.touchFocusedWindow(of: pid)
 				}
 			})
 		workspaceTokens.append(
@@ -35,7 +40,8 @@ final class MRUTracker {
 					let app = note.userInfo?[NSWorkspace.applicationUserInfoKey]
 						as? NSRunningApplication
 				else { return }
-				MainActor.assumeIsolated { self?.observe(app) }
+				let pid = app.processIdentifier
+				MainActor.assumeIsolated { self?.observe(pid) }
 			})
 		workspaceTokens.append(
 			center.addObserver(
@@ -52,7 +58,7 @@ final class MRUTracker {
 		precondition(workspaceTokens.count == 3, "activation, launch and quit are watched")
 		let apps = NSWorkspace.shared.runningApplications
 		for app in apps where app.activationPolicy == .regular {
-			observe(app)
+			observe(app.processIdentifier)
 		}
 		// Seed with the current front-to-back order so the first session is sensible.
 		let windows = WindowServer.windows([.optionOnScreenOnly, .excludeDesktopElements])
@@ -63,11 +69,10 @@ final class MRUTracker {
 	/// window being left, even if a focus change was missed (a window that opened while
 	/// its app was already active).
 	func touchFrontmost() {
-		guard let app = NSWorkspace.shared.frontmostApplication,
-			app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-			app.processIdentifier > 0
+		guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+			pid != ProcessInfo.processInfo.processIdentifier, pid > 0
 		else { return }
-		touchFocusedWindow(of: app.processIdentifier)
+		touchFocusedWindow(of: pid)
 	}
 
 	func touch(_ windowID: CGWindowID) {
@@ -96,13 +101,11 @@ final class MRUTracker {
 		precondition(wid == 0 || uses.contains(wid), "a focused window counts as used")
 	}
 
-	private func observe(_ app: NSRunningApplication) {
-		let pid = app.processIdentifier
+	private func observe(_ pid: pid_t) {
 		// An app that has already quit reports -1.
-		guard pid > 0, observers[pid] == nil, pid != ProcessInfo.processInfo.processIdentifier
-		else {
-			return
-		}
+		guard pid > 0, observers[pid] == nil, pid != ProcessInfo.processInfo.processIdentifier,
+			!frozen.contains(pid)
+		else { return }
 		var observer: AXObserver?
 		let callback: AXObserverCallback = { _, element, _, refcon in
 			guard let refcon = unsafe refcon else { return }
@@ -127,7 +130,9 @@ final class MRUTracker {
 		let refcon = unsafe Unmanaged.passUnretained(self).toOpaque()
 		var any = false
 		for name in [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification] {
-			any = unsafe observer.add(name, on: element, refcon: refcon) || any
+			any =
+				unsafe frozen.add(name, to: observer, of: pid, on: element, refcon: refcon)
+				|| any
 		}
 		// An app still launching may refuse; it's tried again when it's next activated.
 		guard any else { return }

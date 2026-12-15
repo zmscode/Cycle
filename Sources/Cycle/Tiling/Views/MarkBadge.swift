@@ -10,9 +10,10 @@ struct MarkBadge: View {
 		Text(number, format: .number)
 			.font(.caption.bold().monospacedDigit())
 			.foregroundStyle(.white)
+			.padding(.horizontal, 3)
 			.frame(minWidth: 22, minHeight: 22)
-			.background(Theme.Colors.mark, in: Circle())
-			.overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
+			.background(Theme.Colors.mark, in: Capsule())
+			.overlay { Capsule().strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
 			.shadow(color: .black.opacity(0.3), radius: 3, y: 1)
 			.accessibilityLabel("Marked for tiling, \(number)")
 	}
@@ -22,7 +23,6 @@ extension View {
 	/// The mark badge in the top-right corner, when `number` is set.
 	func markBadge(_ number: Int?) -> some View {
 		precondition((number ?? 1) >= 1, "marks are numbered from 1")
-		precondition((number ?? 1) < 100, "the badge fits two digits")
 		return overlay(alignment: .topTrailing) {
 			if let number {
 				MarkBadge(number: number)

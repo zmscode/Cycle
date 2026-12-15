@@ -49,7 +49,7 @@ enum Diagnostics {
 		print("accessibility trusted: \(trusted)  screen capture: \(capture)")
 		let mru = MRUTracker()
 		mru.start()
-		let start = Date()
+		let start = ContinuousClock.now
 		let windows = WindowEnumerator.snapshot(
 			order: mru, includeWindowless: settings.showWindowlessApps)
 		print("snapshot: \(windows.count) windows in \(milliseconds(since: start)) ms")
@@ -71,10 +71,9 @@ enum Diagnostics {
 		let ids = windows.filter { !$0.isWindowless }.map(\.id)
 		precondition(!ids.contains(kCGNullWindowID), "every window with a picture has an ID")
 		var captured = 0
-		let captureStart = Date()
+		let captureStart = ContinuousClock.now
 		cache.capture(ids, best: false, maxAge: 0) { _, _ in captured += 1 }
-		let deadline = Date().addingTimeInterval(3)
-		while captured < ids.count, Date() < deadline {
+		while captured < ids.count, captureStart.duration(to: .now) < .seconds(3) {
 			RunLoop.main.run(until: Date().addingTimeInterval(0.02))
 		}
 		precondition(captured <= ids.count, "each window is captured at most once")
@@ -85,8 +84,8 @@ enum Diagnostics {
 }
 
 /// Whole milliseconds since `start`, for the timing lines `--dump` prints.
-private func milliseconds(since start: Date) -> Int {
-	let elapsed = Date().timeIntervalSince(start)
-	precondition(elapsed >= 0, "the clock doesn't run backwards within a dump")
-	return Int((elapsed * 1000).rounded())
+private func milliseconds(since start: ContinuousClock.Instant) -> Int {
+	let elapsed = start.duration(to: .now)
+	precondition(elapsed >= .zero, "this clock never goes back")
+	return Int((elapsed / .milliseconds(1)).rounded())
 }

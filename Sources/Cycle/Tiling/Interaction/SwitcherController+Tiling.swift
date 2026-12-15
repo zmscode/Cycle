@@ -13,10 +13,12 @@ extension SwitcherController {
 		precondition(dragTracker.delegate === self, "drags reach the controller")
 	}
 
-	/// Picks up `id`: a card from the switcher, or a tile from the board.
+	/// Picks up `id`: a card from the switcher, or a tile from the board. A card can go between
+	/// the press and the drag (it's filtered out, or its window closes); then nothing is.
 	func beginDrag(_ id: CGWindowID, fromBoard: Bool) {
 		guard isActive, state.drag == nil, let frame = panelFrame, let screen = panelScreen
 		else { return }
+		guard fromBoard || state.windows.contains(where: { $0.id == id }) else { return }
 		let layout = tiling.layout(for: screen, windows: state.recentOrder)
 		precondition(dragTracker.isDragging || fromBoard, "a card drag comes from the tracker")
 		// The board may be showing already; the drag takes it over.

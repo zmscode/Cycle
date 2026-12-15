@@ -11,6 +11,8 @@ struct DividerResize {
 	/// The layout as the drag goes, laid out on the real screen.
 	var board: TilingBoard
 	var drag: RiftDividerDrag
+	/// Where the drag has put each divider it moved, by split.
+	private var positions: [UUID: Double] = [:]
 	/// The windows to move, once they've been read.
 	var windows: [SwitcherWindow]?
 
@@ -33,8 +35,17 @@ struct DividerResize {
 		guard let layout = board.layout, let geometry = board.geometry else { return false }
 		let result = drag.update(pointer: pointer, geometry: geometry, metrics: board.metrics)
 		board.layout = layout.applying(result.updates)
+		for update in result.updates { positions[update.splitID] = update.position }
 		precondition(board.layout?.paneIDs == layout.paneIDs, "a divider drag moves no window")
 		precondition(board.layout != nil, "the layout survives the drag")
 		return result.didSnap
+	}
+
+	/// `layout` with the dividers where the drag put them; ones it no longer has are skipped.
+	func applied(to layout: RiftLayout<CGWindowID>) -> RiftLayout<CGWindowID> {
+		precondition(positions.values.allSatisfy(\.isFinite), "a divider is somewhere")
+		return positions.reduce(layout) { layout, moved in
+			layout.settingPosition(moved.value, ofSplit: moved.key) ?? layout
+		}
 	}
 }

@@ -31,6 +31,8 @@ final class SettingsPanelController {
 	/// session the switcher handles both.
 	private var clickMonitor: Any?
 	private var keyMonitor: Any?
+	/// The panel fading out; showing it again calls that off.
+	private var fadeOut: Task<Void, Never>?
 
 	var isVisible: Bool { panel?.isVisible == true }
 
@@ -70,8 +72,13 @@ final class SettingsPanelController {
 		precondition(panel.isVisible, "the panel is on screen")
 	}
 
-	/// Opens by itself, centred on the screen under the pointer.
+	/// Opens by itself, centred on the screen under the pointer, or comes forward if it's
+	/// already open that way.
 	func showStandalone() {
+		if clickMonitor != nil, let panel, panel.isVisible {
+			NSApp.activate()
+			return panel.makeKeyAndOrderFront(nil)
+		}
 		let visible = SwitcherPanel.screenUnderPointer().visibleFrame
 		sizing.maxHeight = visible.height - Self.screenMargin * 4
 		precondition(sizing.maxHeight < visible.height, "the panel leaves a margin")
@@ -114,11 +121,13 @@ final class SettingsPanelController {
 		precondition(clickMonitor == nil, "a closed panel watches no clicks")
 		guard let panel, panel.isVisible else { return }
 		precondition(panel.contentView != nil, "the panel was made with its view")
-		Task { @MainActor in
+		fadeOut?.cancel()
+		fadeOut = Task { @MainActor in
 			await NSAnimationContext.runAnimationGroup { context in
 				context.duration = 0.1
 				panel.animator().alphaValue = 0
 			}
+			guard !Task.isCancelled else { return }
 			panel.orderOut(nil)
 		}
 	}
@@ -149,6 +158,8 @@ final class SettingsPanelController {
 	}
 
 	private func fadeIn(_ panel: NSPanel) {
+		fadeOut?.cancel()
+		fadeOut = nil
 		panel.alphaValue = 0
 		panel.orderFrontRegardless()
 		precondition(panel.isVisible, "the panel is ordered in before it fades")

@@ -38,12 +38,14 @@ package struct TilingConfig: Codable, Equatable {
 	package init(from decoder: Decoder) throws {
 		let container = try LenientContainer(decoder, keyedBy: CodingKeys.self)
 		let defaults = TilingConfig()
-		gap = container.value(.gap, default: defaults.gap)
-		margin = container.value(.margin, default: defaults.margin)
+		gap = container.number(.gap, default: defaults.gap, in: TilingOptions.spacingRange)
+		margin = container.number(
+			.margin, default: defaults.margin, in: TilingOptions.spacingRange)
 		mainShare = container.value(.mainShare, default: defaults.mainShare)
 		presets = container.value(.presets, default: defaults.presets)
+		var presetIDs = Set(BuiltinPreset.allCases.map(\.rawValue))
 		customPresets = container.entries(.customPresets, default: defaults.customPresets) {
-			try $0.layout.check()
+			try $0.checked(taken: &presetIDs)
 		}
 		fillGaps = container.value(.fillGaps, default: defaults.fillGaps)
 		restoreLayouts = container.value(.restoreLayouts, default: defaults.restoreLayouts)
@@ -51,13 +53,15 @@ package struct TilingConfig: Codable, Equatable {
 		animate = container.value(.animate, default: defaults.animate)
 		animationDuration = container.value(
 			.animationDuration, default: defaults.animationDuration)
+		var workspaceIDs: Set<String> = []
 		workspaces = container.entries(.workspaces, default: defaults.workspaces) {
-			for layout in $0.displays.values { try layout.check() }
+			try $0.checked(taken: &workspaceIDs)
 		}
 		rightClickUndo = container.value(.rightClickUndo, default: defaults.rightClickUndo)
 		rightClickMenu = container.value(.rightClickMenu, default: defaults.rightClickMenu)
 		showNotes = container.value(.showNotes, default: defaults.showNotes)
-		precondition(gap.isFinite, "JSON has no infinite numbers")
+		precondition(
+			Set(customPresets.map(\.id)).count == customPresets.count, "each preset has its own ID")
 		precondition(mainShare.isFinite, "JSON has no infinite numbers")
 	}
 }

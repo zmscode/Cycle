@@ -27,8 +27,12 @@ package final class TilingStore {
 	private var bindings: [RememberedWindow: CGWindowID] = [:]
 	private var identities: [CGWindowID: RememberedWindow] = [:]
 	private var pids: [CGWindowID: pid_t] = [:]
-	/// Where each tiled window actually ended up (apps can round or clamp a frame).
-	private var placed: [CGWindowID: CGRect] = [:]
+	/// Where each tiled window actually ended up (apps can round or clamp a frame), and when
+	/// that was known. A window with no entry hasn't been placed yet, or is on its way.
+	private var placed: [CGWindowID: (frame: CGRect, at: TimeInterval)] = [:]
+	/// The newest placement each window is on its way to.
+	private var placing: [CGWindowID: Int] = [:]
+	private var lastPlacement = 0
 	/// When each restored window was bound: closing again straight away means it wasn't
 	/// really the remembered window (a launch panel, a splash screen).
 	private var restoredAt: [CGWindowID: Date] = [:]
@@ -37,10 +41,14 @@ package final class TilingStore {
 	package var fillsGaps: Bool
 
 	package init(remembered: [String: RiftLayout<RememberedSlot>], fillsGaps: Bool) {
-		// Layouts saved before split IDs were kept apart can share them between displays.
+		// A file edited by hand, or saved by an older Cycle, can have a window on two displays
+		// (the first keeps it), or share split IDs between them.
 		var apart: [String: RiftLayout<RememberedSlot>] = [:]
-		for (display, tree) in remembered {
-			apart[display] = Self.apart(tree, from: apart, display: display)
+		var seen: Set<RememberedWindow> = []
+		for (display, tree) in remembered.sorted(by: { $0.key < $1.key }) {
+			guard let rest = Self.removing(seen, from: tree) else { continue }
+			seen.formUnion(Self.windows(in: rest))
+			apart[display] = Self.apart(rest, from: apart, display: display)
 		}
 		self.remembered = apart
 		self.fillsGaps = fillsGaps
@@ -91,8 +99,8 @@ package final class TilingStore {
 	// MARK: Reading
 
 	/// `display`'s live layout. Windows in `windows` that have moved since Cycle placed them
-	/// are forgotten first (windows not in the list are left alone: they may only be
-	/// filtered out of a session).
+	/// are forgotten first. Left alone are windows not in the list (they may only be filtered
+	/// out of a session), ones not placed yet, and ones read before they were placed.
 	package func layout(for display: String, windows: [SwitcherWindow] = [])
 		-> RiftLayout<CGWindowID>?
 	{
@@ -133,7 +141,6 @@ package final class TilingStore {
 	/// Remembers `layout` for `display`, as dropped. Its windows leave every other display's
 	/// layout, and windows away from this display are let go (the new arrangement wins).
 	/// Returns the other displays a window left.
-	@discardableResult
 	package func save(
 		_ layout: RiftLayout<CGWindowID>, for display: String, windows: [SwitcherWindow]
 	) -> Set<String> {
@@ -173,14 +180,32 @@ package final class TilingStore {
 		return left
 	}
 
-	package func recordPlacement(_ id: CGWindowID, frame: CGRect) {
-		placed[id] = frame
+	/// `ids` are about to be moved. Until they've landed, where they are says nothing about
+	/// what the user did. Returns the placement's number, for `recordPlacement`.
+	package func startPlacing(_ ids: [CGWindowID]) -> Int {
+		lastPlacement += 1
+		for id in ids where identities[id] != nil {
+			placed[id] = nil
+			placing[id] = lastPlacement
+		}
+		precondition(placing.count <= identities.count, "only tiled windows are on their way")
+		return lastPlacement
+	}
+
+	/// `id` landed at `frame`. Ignored when it has left its layout, or a newer placement has
+	/// sent it elsewhere, meanwhile.
+	package func recordPlacement(_ id: CGWindowID, frame: CGRect, from placement: Int) {
+		precondition(placement <= lastPlacement, "a placement is started before it lands")
+		guard placing[id] == placement else { return }
+		placing[id] = nil
+		placed[id] = (frame, Date.timeIntervalSinceReferenceDate)
+		precondition(placed.count <= identities.count, "only tiled windows have a place")
 	}
 
 	/// Whether a tiled window's `frame` is still where Cycle put it.
 	package func isWherePlaced(_ id: CGWindowID, _ frame: CGRect) -> Bool {
 		guard let then = placed[id] else { return true }
-		return Self.matches(frame, then)
+		return Self.matches(frame, then.frame)
 	}
 
 	/// A tiled window settled at `frame`. If that isn't where Cycle put it, the user moved
@@ -232,16 +257,27 @@ package final class TilingStore {
 		remembered[display]
 	}
 
-	/// Puts back a remembered tree (undo), binding its windows that are still open. Returns
-	/// every display whose live layout changed: `display`, and any other with an away window
-	/// that was found open.
+	/// Puts back a remembered tree (undo), binding its windows that are still open. They leave
+	/// any other display they've gone to since, and windows it doesn't have are let go.
+	/// Returns every display whose live layout changed: `display`, any other a window left,
+	/// and any other with an away window that was found open.
 	package func restore(
 		_ tree: RiftLayout<RememberedSlot>?, for display: String, windows: [SwitcherWindow]
 	) -> Set<String> {
+		let returning = tree.map(Self.windows) ?? []
+		var left: Set<String> = []
+		for (other, otherTree) in remembered where other != display {
+			guard !returning.isDisjoint(with: Self.windows(in: otherTree)) else { continue }
+			remembered[other] = Self.removing(returning, from: otherTree)
+			left.insert(other)
+		}
+		for window in Self.windows(in: remembered[display]).subtracting(returning) {
+			if let id = bindings[window] { unbind(id) }
+		}
 		remembered[display] = tree.map {
 			Self.apart($0, from: remembered, display: display)
 		}
-		let changed = bind(windows).union([display])
+		let changed = bind(windows).union(left).union([display])
 		precondition(
 			remembered[display]?.paneIDs == tree?.paneIDs, "the tree is put back as it was")
 		precondition(isBound, "bindings and identities agree")
@@ -373,7 +409,9 @@ package final class TilingStore {
 		precondition(Theme.Tiling.movedTolerance >= 0, "a tolerance is never negative")
 		for window in windows {
 			guard let identity = identities[window.id] else { continue }
-			if let then = placed[window.id], Self.matches(window.bounds, then) { continue }
+			guard let then = placed[window.id], window.readAt >= then.at,
+				!Self.matches(window.bounds, then.frame)
+			else { continue }
 			unbind(window.id)
 			for (display, tree) in remembered where tree.contains(.window(identity)) {
 				remembered[display] = tree.removingProportionally(.window(identity))
@@ -394,6 +432,7 @@ package final class TilingStore {
 		if let identity = identities.removeValue(forKey: id) { bindings[identity] = nil }
 		pids[id] = nil
 		placed[id] = nil
+		placing[id] = nil
 		restoredAt[id] = nil
 		precondition(identities[id] == nil, "the window is let go")
 		precondition(!bindings.values.contains(id), "no identity still points at it")
@@ -409,6 +448,25 @@ package final class TilingStore {
 		precondition(displays.count <= remembered.count, "only remembered displays")
 		precondition(displays.allSatisfy { !$0.isEmpty }, "every display has an ID")
 		return displays
+	}
+
+	private static func windows(in tree: RiftLayout<RememberedSlot>?) -> Set<RememberedWindow> {
+		Set(
+			(tree?.paneIDs ?? []).compactMap { slot in
+				if case .window(let window) = slot { window } else { nil }
+			})
+	}
+
+	/// `tree` without `windows`, or nil when nothing is left.
+	private static func removing(
+		_ windows: Set<RememberedWindow>, from tree: RiftLayout<RememberedSlot>
+	) -> RiftLayout<RememberedSlot>? {
+		var rest: RiftLayout<RememberedSlot>? = tree
+		for window in Self.windows(in: tree).intersection(windows) {
+			rest = rest?.removingProportionally(.window(window))
+		}
+		precondition(Self.windows(in: rest).isDisjoint(with: windows), "they've left the tree")
+		return rest
 	}
 
 	/// `tree`, with new split IDs if any of its own are on another display: a grip is found

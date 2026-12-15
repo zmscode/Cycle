@@ -51,16 +51,15 @@ package struct LenientContainer<Key: CodingKey> {
 
 	package func contains(_ key: Key) -> Bool { container.contains(key) }
 
-	/// The entries of the list at `key` that pass `check`; each that doesn't is left out and
-	/// recorded, so one bad entry doesn't lose the others.
+	/// The entries of the list at `key`, each as `read` returns it; one it refuses is left out
+	/// and recorded, so one bad entry doesn't lose the others.
 	package func entries<T: Decodable>(
-		_ key: Key, default fallback: [T], check: (T) throws -> Void
+		_ key: Key, default fallback: [T], read: (T) throws -> T
 	) -> [T] {
 		let all = value(key, default: fallback)
 		let sound = all.enumerated().compactMap { index, entry -> T? in
 			do {
-				try check(entry)
-				return entry
+				return try read(entry)
 			} catch {
 				let path = (container.codingPath + [key]).map(\.stringValue) + ["\(index)"]
 				issues?.record(path.joined(separator: "."), error)
@@ -69,6 +68,15 @@ package struct LenientContainer<Key: CodingKey> {
 		}
 		precondition(sound.count <= all.count, "checking adds nothing")
 		return sound
+	}
+
+	/// The number for `key`, brought into `range`: a hand-edited one can be any size.
+	package func number(_ key: Key, default fallback: Double, in range: ClosedRange<Double>)
+		-> Double
+	{
+		precondition(range.contains(fallback), "the default is in range")
+		let number = value(key, default: fallback)
+		return min(max(number, range.lowerBound), range.upperBound)
 	}
 
 	/// The value for `key`, or `fallback` when it's missing or the wrong type.

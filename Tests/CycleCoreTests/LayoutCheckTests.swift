@@ -56,11 +56,13 @@ import Testing
 		var config = CycleConfig()
 		config.tiling.workspaces = [
 			Workspace(name: "Bad", displays: ["d": .pane(.empty(slot: 99))]),
+			Workspace(name: "Nowhere", displays: [:]),
+			Workspace(name: "Twice", displays: ["d": .pane(one), "e": .pane(one)]),
 			Workspace(name: "Good", displays: ["d": .pane(one)]),
 		]
 		let read = try CycleConfig.decode(try JSONEncoder().encode(config))
 		#expect(read.config.tiling.workspaces.map(\.name) == ["Good"])
-		#expect(read.issues.count == 1)
+		#expect(read.issues.count == 3)
 		#expect(read.issues.first?.hasPrefix("tiling.workspaces.0:") == true)
 	}
 
@@ -75,19 +77,42 @@ import Testing
 		#expect(read.issues.first?.hasPrefix("tiling.customPresets.1:") == true)
 	}
 
+	@Test func namesAndIDsAreMadeUsable() throws {
+		var config = CycleConfig()
+		let layout = evenRow([0, 1])
+		config.tiling.customPresets = [
+			CustomPreset(id: "custom-a", name: "Two\nLines", layout: layout),
+			CustomPreset(id: "custom-a", name: "Again", layout: layout),
+			CustomPreset(id: "halves", name: " ", layout: layout),
+			CustomPreset(id: "", name: "", layout: layout),
+		]
+		let workspace = Workspace(name: "\r\n", displays: ["d": .pane(one)])
+		config.tiling.workspaces = [workspace, workspace]
+		let read = try CycleConfig.decode(try JSONEncoder().encode(config))
+		let presets = read.config.tiling.customPresets
+		#expect(presets.map(\.name) == ["Two Lines", "Again", "Custom", "Custom"])
+		#expect(presets.first?.id == "custom-a")
+		let ids = Set(presets.map(\.id))
+		#expect(ids.count == 4 && !ids.contains("") && !ids.contains("halves"))
+		let workspaces = read.config.tiling.workspaces
+		#expect(workspaces.map(\.name) == ["Workspace", "Workspace"])
+		#expect(Set(workspaces.map(\.id)).count == 2)
+		#expect(read.issues.isEmpty)
+	}
+
 	@Test func displaysLaidOutAlikeHaveTheirOwnSplitIDs() throws {
 		let layout: RiftLayout<CGWindowID> = evenRow([
 			TilingSlot.placeholder(0), TilingSlot.placeholder(1),
 		])
 		let store = TilingStore(remembered: [:], fillsGaps: true)
-		store.save(layout, for: "a", windows: [])
-		store.save(layout, for: "b", windows: [])
+		_ = store.save(layout, for: "a", windows: [])
+		_ = store.save(layout, for: "b", windows: [])
 		let first = try #require(store.tree(for: "a"))
 		let second = try #require(store.tree(for: "b"))
 		#expect(Set(first.splitIDs).isDisjoint(with: second.splitIDs))
 		#expect(first.paneIDs == second.paneIDs)
 		// The same display keeps its own: a grip being dragged must not change ID.
-		store.save(layout, for: "a", windows: [])
+		_ = store.save(layout, for: "a", windows: [])
 		#expect(store.tree(for: "a")?.splitIDs == first.splitIDs)
 
 		let loaded = TilingStore(remembered: ["a": first, "b": first], fillsGaps: true)
@@ -95,10 +120,13 @@ import Testing
 		#expect(Set(ids).count == 2)
 	}
 
-	@Test func aWindowOnTwoDisplaysIsTolerated() throws {
+	@Test func aWindowOnTwoDisplaysStaysOnTheFirst() throws {
 		let tree: Tree = evenRow([one, .empty(slot: 0)])
 		let store = TilingStore(remembered: ["a": tree, "b": tree], fillsGaps: true)
+		#expect(store.hasAwayWindows)
+		#expect(store.tree(for: "b")?.paneIDs == [.empty(slot: 0)])
 		_ = store.bind([window(1, bundleID: "com.a", title: "One")])
+		#expect(!store.hasAwayWindows)
 		_ = store.layout(for: "a")
 		_ = store.layout(for: "b")
 		_ = store.windowClosed(1)

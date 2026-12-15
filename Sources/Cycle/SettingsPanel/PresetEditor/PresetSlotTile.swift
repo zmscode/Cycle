@@ -50,7 +50,6 @@ struct PresetSlotTile: View {
 
 	private var label: some View {
 		precondition(number >= 1, "slots are numbered from 1")
-		precondition(number <= PresetDraft.maximumSlots, "numbers stop at the slot limit")
 		return VStack(spacing: 1) {
 			Text(number, format: .number)
 				.font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())

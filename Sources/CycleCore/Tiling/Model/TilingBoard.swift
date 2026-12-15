@@ -26,7 +26,10 @@ package struct TilingBoard {
 		self.layout = layout
 		self.visible = visible
 		self.placement = placement
-		tileArea = visible.insetBy(dx: options.margin, dy: options.margin)
+		// On a small screen a wide margin gives way, so there's always room for tiles.
+		tileArea = visible.insetBy(
+			dx: min(options.margin, visible.width / 4),
+			dy: min(options.margin, visible.height / 4))
 		metrics = RiftMetrics(
 			dividerThickness: options.gap,
 			minimumPaneSize: Theme.Tiling.minimumTileSize, displayScale: displayScale)

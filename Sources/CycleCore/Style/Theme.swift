@@ -112,6 +112,8 @@ package enum Theme {
 		package static let ghostAsideGap: CGFloat = 14
 		/// Preset chips under the board.
 		package static let chipMaxWidth: CGFloat = 64
+		/// Presets past those that fit at this width are left off the board.
+		package static let chipMinWidth: CGFloat = 8
 		package static let chipSpacing: CGFloat = 10
 		package static let chipsGap: CGFloat = 12
 		package static let chipLabelHeight: CGFloat = 18

@@ -1,6 +1,7 @@
 import ApplicationServices
 import CoreGraphics
 import CycleCore
+import Foundation
 import RiftCore
 
 /// Shared builders for the tests: layouts, boards and windows without any real screen.
@@ -67,11 +68,12 @@ func board(_ layout: RiftLayout<CGWindowID>?, options: TilingOptions = exactOpti
 func window(
 	_ id: CGWindowID, app: String = "App", bundleID: String? = "com.example.app",
 	title: String = "Doc", pid: pid_t = 100, size: CGSize = CGSize(width: 800, height: 600),
-	windowless: Bool = false
+	windowless: Bool = false, readAt: TimeInterval = Date.timeIntervalSinceReferenceDate
 ) -> SwitcherWindow {
 	SwitcherWindow(
 		id: id, pid: pid, appName: app, bundleID: bundleID, title: title,
 		bounds: CGRect(origin: .zero, size: size),
 		axElement: windowless ? nil : AXUIElementCreateApplication(pid), isMinimized: false,
-		isAppHidden: false, isOnOtherSpace: false, isWindowless: windowless)
+		isAppHidden: false, isOnOtherSpace: false, isWindowless: windowless,
+		readAt: readAt)
 }

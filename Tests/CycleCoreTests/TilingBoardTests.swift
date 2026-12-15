@@ -73,6 +73,7 @@ import Testing
 	}
 
 	@Test func optionsFromTheConfigAreClamped() {
+		#expect(TilingOptions(margin: 1e300, gap: 1e300, mainShare: 0.5).margin == 200)
 		let options = TilingOptions(margin: -5, gap: .infinity, mainShare: 2)
 		#expect(options.margin == 0)
 		#expect(options.gap == 0)

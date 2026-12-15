@@ -49,6 +49,31 @@ import Testing
 		#expect(last.maxY + Theme.Tiling.chipLabelHeight <= placement.card.maxY)
 	}
 
+	@Test(arguments: [20, 43, 64, 500])
+	func everyChipShownHasASize(count: Int) throws {
+		let many = (0..<count).map {
+			TilingPreset(id: "custom-\($0)", title: "\($0)", shape: .custom(evenRow([0, 1])))
+		}
+		let placement = BoardPlacement.below(
+			switcher: CGRect(x: 400, y: 600, width: 800, height: 200), frame: frame,
+			visible: visible, presets: many)
+		#expect(!placement.chips.isEmpty)
+		#expect(placement.chips.allSatisfy { $0.rect.size.width >= Theme.Tiling.chipMinWidth })
+		let last = try #require(placement.chips.last?.rect)
+		#expect(last.maxX <= placement.screen.maxX + 0.01)
+	}
+
+	@Test func aWideMarginLeavesRoomForTiles() {
+		let options = TilingOptions(margin: 200, gap: 0, mainShare: 0.5)
+		let small = TilingBoard(
+			layout: evenRow([CGWindowID(1), 2]),
+			visible: CGRect(x: 0, y: 0, width: 300, height: 200),
+			placement: BoardPlacement(card: .zero, screen: .zero, chips: []), displayScale: 1,
+			options: options)
+		#expect(small.tileArea.width > 0 && small.tileArea.height > 0)
+		#expect(small.frames.values.allSatisfy { $0.width > 0 && $0.minX.isFinite })
+	}
+
 	@Test func noPresetsIsNoChips() {
 		let placement = BoardPlacement.below(
 			switcher: CGRect(x: 400, y: 600, width: 800, height: 200), frame: frame,

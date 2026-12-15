@@ -24,6 +24,12 @@ import Testing
 		#expect(issues.first?.hasPrefix("tiling.gap:") == true)
 	}
 
+	@Test func spacingOfAnySizeIsBroughtIntoRange() throws {
+		let (config, _) = try decode(#"{"tiling": {"gap": 1e300, "margin": -8}}"#)
+		#expect(config.tiling.gap == TilingOptions.spacingRange.upperBound)
+		#expect(config.tiling.margin == 0)
+	}
+
 	@Test func aWholeSectionOfTheWrongTypeFallsBack() throws {
 		let (config, issues) = try decode(#"{"switcher": [1, 2]}"#)
 		#expect(config.switcher == SwitcherConfig())

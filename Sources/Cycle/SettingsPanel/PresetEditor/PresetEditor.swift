@@ -36,8 +36,6 @@ struct PresetEditor: View {
 
 	private var header: some View {
 		precondition(draft.slotCount >= 1, "a preset has at least one slot")
-		precondition(
-			draft.slotCount <= PresetDraft.maximumSlots, "the count shows at most the limit")
 		return HStack(spacing: 8) {
 			Image(systemName: "square.grid.3x2.fill")
 				.foregroundStyle(Theme.Colors.mark)
@@ -52,10 +50,15 @@ struct PresetEditor: View {
 				.overlay {
 					Capsule().strokeBorder(nameFocused ? Theme.Colors.mark : .white.opacity(0.12))
 				}
-			Text("\(draft.slotCount) of \(PresetDraft.maximumSlots)")
-				.font(.caption2.monospacedDigit())
-				.foregroundStyle(.secondary)
-				.fixedSize()
+			// A preset from a file or a busy screen can have more slots than the editor adds.
+			Text(
+				draft.slotCount > PresetDraft.maximumSlots
+					? "\(draft.slotCount) slots"
+					: "\(draft.slotCount) of \(PresetDraft.maximumSlots)"
+			)
+			.font(.caption2.monospacedDigit())
+			.foregroundStyle(.secondary)
+			.fixedSize()
 		}
 	}
 

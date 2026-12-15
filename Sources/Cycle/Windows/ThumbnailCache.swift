@@ -100,11 +100,11 @@ final class ThumbnailCache: Sendable {
 			+ " mean \(twoPlaces(meanBrightness(flat)))"
 	}
 
-	/// `image` drawn into a `side` × `side` RGBA bitmap (premultiplied), as bytes. The
+	/// `image` drawn into a `side` × `side` RGBA bitmap (premultiplied). The
 	/// context owns its buffer; the bytes are read back from the image it makes.
 	private static func samples(
 		of image: CGImage, side: Int, quality: CGInterpolationQuality
-	) -> [UInt8]? {
+	) -> PixelSamples? {
 		precondition(side > 0 && side <= 64, "samples are a small downscale")
 		guard
 			// P9 exception: `data: nil` passes no pointer; CoreGraphics allocates the buffer.
@@ -120,20 +120,11 @@ final class ThumbnailCache: Sendable {
 		else { return nil }
 		let pixels = [UInt8](data)
 		precondition(pixels.count == side * side * 4, "four bytes per pixel")
-		return pixels
+		return PixelSamples(bytes: pixels)
 	}
 
 	private static func meanBrightness(_ image: CGImage) -> Double {
-		let side = 32
-		guard let pixels = samples(of: image, side: side, quality: .default) else { return 0 }
-		var sum = 0.0
-		for i in stride(from: 0, to: pixels.count, by: 4) {
-			sum += Double(pixels[i]) + Double(pixels[i + 1]) + Double(pixels[i + 2])
-		}
-		let mean = sum / Double(side * side * 3) / 255
-		precondition(image.width > 0, "a capture has pixels")
-		precondition((0...1).contains(mean), "brightness is a fraction")
-		return mean
+		samples(of: image, side: 32, quality: .default)?.meanBrightness ?? 0
 	}
 
 	/// Drops captures queued for a session that has ended.
@@ -179,13 +170,7 @@ final class ThumbnailCache: Sendable {
 		case .none, .noneSkipFirst, .noneSkipLast: return 1
 		default: break
 		}
-		let side = 32
-		guard let pixels = samples(of: image, side: side, quality: .none) else { return 1 }
-		var visible = 0
-		for i in stride(from: 3, to: pixels.count, by: 4) where pixels[i] > 0 { visible += 1 }
-		precondition(pixels.count == side * side * 4, "four bytes per pixel")
-		precondition(visible <= side * side, "at most every pixel is visible")
-		return Double(visible) / Double(side * side)
+		return samples(of: image, side: 32, quality: .none)?.coverage ?? 1
 	}
 
 	/// Translucent windows (see-through terminals, vibrancy sidebars) capture with alpha,
@@ -219,69 +204,20 @@ final class ThumbnailCache: Sendable {
 		return flat
 	}
 
-	/// The colour of a capture's own translucent background — the semi-transparent pixels,
-	/// with alpha divided out — so a see-through terminal gets its dark tint and a vibrancy
-	/// sidebar its light one, and text stays readable. Nil when under 1% of the capture is
-	/// see-through (no flattening needed); the opaque pixels' average when nothing is
-	/// partly transparent; dark grey as a last resort.
+	/// The fill that goes behind a see-through capture; nil when it needs none.
 	private static func backdropColor(_ image: CGImage) -> CGColor? {
-		let side = 32
-		guard let pixels = samples(of: image, side: side, quality: .low) else { return nil }
-		// Sums of colour (alpha divided out) for partly transparent and for opaque pixels.
-		var tinted = (r: 0.0, g: 0.0, b: 0.0, count: 0.0)
-		var solid = (r: 0.0, g: 0.0, b: 0.0, count: 0.0)
-		var transparent = 0
-		for i in stride(from: 0, to: pixels.count, by: 4) {
-			let alpha = Double(pixels[i + 3]) / 255
-			if alpha < 0.98 { transparent += 1 }
-			guard alpha > 0.04 else { continue }
-			// Premultiplied: divide out alpha to get the colour itself.
-			let r = min(Double(pixels[i]) / 255 / alpha, 1)
-			let g = min(Double(pixels[i + 1]) / 255 / alpha, 1)
-			let b = min(Double(pixels[i + 2]) / 255 / alpha, 1)
-			if alpha < 0.95 {
-				tinted = (tinted.r + r, tinted.g + g, tinted.b + b, tinted.count + 1)
-			} else {
-				solid = (solid.r + r, solid.g + g, solid.b + b, solid.count + 1)
-			}
+		samples(of: image, side: 32, quality: .low)?.backdrop.map {
+			CGColor(srgbRed: $0.red, green: $0.green, blue: $0.blue, alpha: 1)
 		}
-		precondition(transparent <= side * side, "at most every pixel is see-through")
-		guard Double(transparent) / Double(side * side) >= 0.01 else { return nil }
-		let source = tinted.count > 0 ? tinted : solid
-		precondition(source.r <= source.count, "each channel is at most 1 per pixel")
-		guard source.count > 0 else {
-			return CGColor(srgbRed: 0.12, green: 0.12, blue: 0.13, alpha: 1)
-		}
-		return CGColor(
-			srgbRed: source.r / source.count, green: source.g / source.count,
-			blue: source.b / source.count, alpha: 1)
 	}
 
 	/// A saturated version of the window's dominant colour: samples a 16×16 downscale,
 	/// weights each pixel by its saturation so white and black areas count little, then
 	/// clamps saturation and brightness so the card reads as tinted glass.
 	private static func averageColor(_ image: CGImage) -> NSColor {
-		let side = 16
-		guard let pixels = samples(of: image, side: side, quality: .medium) else { return .gray }
-		var r = 0.0
-		var g = 0.0
-		var b = 0.0
-		var total = 0.0
-		for i in stride(from: 0, to: pixels.count, by: 4) {
-			let pr = Double(pixels[i]) / 255
-			let pg = Double(pixels[i + 1]) / 255
-			let pb = Double(pixels[i + 2]) / 255
-			let maxC = max(pr, pg, pb)
-			let minC = min(pr, pg, pb)
-			let saturation = maxC == 0 ? 0 : (maxC - minC) / maxC
-			let weight = 0.02 + saturation * saturation * maxC
-			r += pr * weight
-			g += pg * weight
-			b += pb * weight
-			total += weight
-		}
-		precondition(total > 0, "every pixel weighs at least 0.02")
-		let base = NSColor(srgbRed: r / total, green: g / total, blue: b / total, alpha: 1)
+		guard let color = samples(of: image, side: 16, quality: .medium)?.dominant
+		else { return .gray }
+		let base = NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1)
 		var hue: CGFloat = 0
 		var sat: CGFloat = 0
 		var bri: CGFloat = 0
