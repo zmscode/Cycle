@@ -194,11 +194,12 @@ extension SwitcherController {
 	/// Shows `text` at the foot of the switcher, with an Undo button for the change just
 	/// made (unless `offersUndo` is false), and has VoiceOver read it. It stays several
 	/// seconds, longer with VoiceOver on, and as long as the pointer is on it.
-	func showNotice(_ text: String, offersUndo: Bool = true) {
+	/// `isProblem` is for something that went wrong, which shows even with notes turned off.
+	func showNotice(_ text: String, offersUndo: Bool = true, isProblem: Bool = false) {
 		trace("notice \(text)")
 		guard isActive else { return }
 		// Notes turned off: VoiceOver still hears what happened.
-		guard settings.tilingShowsNotes else {
+		guard isProblem || settings.tilingShowsNotes else {
 			if NSWorkspace.shared.isVoiceOverEnabled { announce(text) }
 			return
 		}

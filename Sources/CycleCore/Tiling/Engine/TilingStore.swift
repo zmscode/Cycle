@@ -304,17 +304,11 @@ package final class TilingStore {
 		guard !away.isEmpty else { return [] }
 		precondition(
 			candidates.allSatisfy { identities[$0.id] == nil }, "only unbound windows bind")
-		let rules: [(RememberedWindow, SwitcherWindow) -> Bool] = [
-			{ $0.windowID == $1.id && $0.bundleID == $1.bundleID },
-			{ $0.bundleID == $1.bundleID && $0.title == $1.title },
-			// Same app only for windows with a title of their own: an untitled window, or one
-			// named just for the app, is usually a launch panel or splash screen.
-			{ $0.bundleID == $1.bundleID && !$1.title.isEmpty && $1.title != $1.appName },
-		]
 		var found: Set<RememberedWindow> = []
-		for rule in rules {
+		for rule in WindowMatch.allCases {
 			for identity in away where bindings[identity] == nil {
-				guard let index = candidates.firstIndex(where: { rule(identity, $0) }) else {
+				guard let index = candidates.firstIndex(where: { rule.matches(identity, $0) })
+				else {
 					continue
 				}
 				let window = candidates.remove(at: index)

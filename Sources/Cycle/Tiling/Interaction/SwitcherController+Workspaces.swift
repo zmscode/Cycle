@@ -27,6 +27,15 @@ extension SwitcherController {
 			return
 		}
 		precondition(workspace.name.caseInsensitiveCompare(name) == .orderedSame, "the one named")
-		tiling.apply(workspace)
+		applyWorkspace(workspace)
 	}
+
+	/// Applies `workspace`, saying so if some of its displays aren't connected.
+	func applyWorkspace(_ workspace: Workspace) {
+		displaysSkipped(tiling.apply(workspace), of: workspace)
+	}
+}
+
+extension SwitcherController: MenuBarItemDelegate {
+	func openSettings() { settingsPanel.showStandalone() }
 }

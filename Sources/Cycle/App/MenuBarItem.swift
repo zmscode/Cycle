@@ -1,23 +1,24 @@
 import AppKit
 import CycleCore
 
+/// Does what's picked from the menu bar icon's menu.
+@MainActor
+protocol MenuBarItemDelegate: AnyObject {
+	func openSettings()
+	func applyWorkspace(_ workspace: Workspace)
+}
+
 /// Cycle's icon in the menu bar (turned off in settings): its menu opens settings, applies
 /// a workspace, opens `cycle.config`, and quits. Without it, settings are behind the gear
 /// beside the switcher, `cycle --settings`, or opening Cycle again.
 @MainActor
 final class MenuBarItem: NSObject, NSMenuDelegate {
 	private var item: NSStatusItem?
-	private let openSettings: () -> Void
-	private let applyWorkspace: (Workspace) -> Void
 	private let settings: Settings
+	weak var delegate: (any MenuBarItemDelegate)?
 
-	init(
-		settings: Settings, openSettings: @escaping () -> Void,
-		applyWorkspace: @escaping (Workspace) -> Void
-	) {
+	init(settings: Settings) {
 		self.settings = settings
-		self.openSettings = openSettings
-		self.applyWorkspace = applyWorkspace
 	}
 
 	/// Shows or removes the icon to match the setting.
@@ -45,7 +46,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 	func menuNeedsUpdate(_ menu: NSMenu) {
 		menu.removeAllItems()
 		let settingsItem = ClosureMenuItem("Settings…", systemImage: "gearshape") { [weak self] in
-			self?.openSettings()
+			self?.delegate?.openSettings()
 		}
 		settingsItem.keyEquivalent = ","
 		menu.addItem(settingsItem)
@@ -56,11 +57,16 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 			item.image = NSImage(
 				systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
 			let submenu = NSMenu()
+			// Off for a workspace with none of its displays here: picking it would do nothing.
+			submenu.autoenablesItems = false
 			for workspace in workspaces {
-				submenu.addItem(
-					ClosureMenuItem(workspace.name) { [weak self] in
-						self?.applyWorkspace(workspace)
-					})
+				let item = ClosureMenuItem(workspace.name) { [weak self] in
+					self?.delegate?.applyWorkspace(workspace)
+				}
+				item.isEnabled = workspace.displays.keys.contains {
+					NSScreen.screen(uuid: $0) != nil
+				}
+				submenu.addItem(item)
 			}
 			item.submenu = submenu
 			menu.addItem(item)

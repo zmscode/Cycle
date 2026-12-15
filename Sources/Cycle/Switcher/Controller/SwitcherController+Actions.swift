@@ -62,7 +62,6 @@ extension SwitcherController {
 	/// Minimize / hide change what a card shows; re-read the list after the app reacts.
 	func refreshSoon() {
 		let thisGeneration = generation
-		let selected = state.selectedID
 		precondition(phase == .active, "only a shown session is refreshed")
 		// P2 exception: the app takes a moment to apply minimize or hide, and reading at once
 		// sees the old state. Hide has an event, minimize an AX one per window; this one
@@ -71,16 +70,29 @@ extension SwitcherController {
 			guard let self, self.phase == .active, self.generation == thisGeneration else {
 				return
 			}
-			let count = self.state.windows.count
-			var windows = WindowEnumerator.snapshot(
-				order: self.mru, includeWindowless: settings.showWindowlessApps)
-			if settings.currentSpaceOnly { windows.removeAll { $0.isOnOtherSpace } }
-			// Keep the session's order; only refresh flags.
-			let byID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+			self.reread()
+		}
+	}
+
+	/// Re-reads the session's windows in the background and updates their cards, keeping
+	/// the session's own order and windows; then runs `then`, unless the session has ended.
+	private func reread(then: @escaping (SwitcherController) -> Void = { _ in }) {
+		let thisGeneration = generation
+		precondition(phase == .active, "only a shown session is re-read")
+		loader.load(includeWindowless: settings.showWindowlessApps, needsFresh: true) {
+			[weak self] snapshot in
+			guard let self, self.phase == .active, self.generation == thisGeneration else {
+				return
+			}
+			let count = self.state.allWindows.count
+			let byID = Dictionary(
+				snapshot.windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+			self.state.recentOrder = self.state.recentOrder.map { byID[$0.id] ?? $0 }
 			self.state.allWindows = self.state.allWindows.map { byID[$0.id] ?? $0 }
 			self.state.windows = self.state.windows.map { byID[$0.id] ?? $0 }
-			self.state.selectedID = selected
-			precondition(self.state.windows.count == count, "a refresh keeps the session's windows")
+			precondition(
+				self.state.allWindows.count == count, "a re-read keeps the session's windows")
+			then(self)
 		}
 	}
 
@@ -95,19 +107,13 @@ extension SwitcherController {
 			guard let self, self.phase == .active, self.generation == thisGeneration else {
 				return
 			}
-			let count = self.state.allWindows.count
-			let fresh = WindowEnumerator.snapshot(
-				order: self.mru, includeWindowless: settings.showWindowlessApps)
-			let byID = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-			self.state.recentOrder = self.state.recentOrder.map { byID[$0.id] ?? $0 }
-			self.state.allWindows = self.state.allWindows.map { byID[$0.id] ?? $0 }
-			self.state.windows = self.state.windows.map { byID[$0.id] ?? $0 }
-			precondition(
-				self.state.allWindows.count == count, "a re-read keeps the session's windows")
-			self.panel.relayout()
-			self.thumbnails.capture(ids, best: false, maxAge: 0) { [weak self] id, captured in
-				guard let self, self.generation == thisGeneration else { return }
-				self.showCapture(captured, for: id)
+			self.reread { controller in
+				controller.panel.relayout()
+				controller.thumbnails.capture(ids, best: false, maxAge: 0) {
+					[weak controller] id, captured in
+					guard let controller, controller.generation == thisGeneration else { return }
+					controller.showCapture(captured, for: id)
+				}
 			}
 		}
 	}

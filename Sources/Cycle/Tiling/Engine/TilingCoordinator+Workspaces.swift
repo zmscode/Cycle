@@ -24,7 +24,6 @@ extension TilingCoordinator {
 
 	/// Lays out every connected display in `workspace`. Returns how many of its displays
 	/// aren't connected (and were skipped).
-	@discardableResult
 	func apply(_ workspace: Workspace) -> Int {
 		let connected = workspace.displays.filter { NSScreen.screen(uuid: $0.key) != nil }
 		precondition(connected.count <= workspace.displays.count, "only the workspace's displays")

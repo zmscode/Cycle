@@ -8,7 +8,9 @@ extension SwitcherController: MenuSettingsObserver, SettingsPanelHost {
 		tiling.captureWorkspace(named: name)
 	}
 
-	func applyWorkspaceFromSettings(_ workspace: Workspace) -> Int { tiling.apply(workspace) }
+	func applyWorkspaceFromSettings(_ workspace: Workspace) -> Int {
+		tiling.apply(workspace)
+	}
 
 	/// Opens or closes the settings panel beside the switcher. While open it holds the session,
 	/// so the modifier can be let go to use it.
@@ -18,11 +20,11 @@ extension SwitcherController: MenuSettingsObserver, SettingsPanelHost {
 		state.isShowingSettings = true
 		// From here the session stays open until Return, a click or Escape, so letting go
 		// of the modifier to use settings doesn't switch windows.
-		sessionMode = .onConfirmation
+		session.holdOpen()
 		// The board's tiles mustn't take clicks meant for settings.
 		hideBoardTiles()
 		settingsPanel.show(topLeft: settingsAnchor(in: frame))
-		precondition(sessionMode == .onConfirmation, "settings hold the session open")
+		precondition(session.mode == .onConfirmation, "settings hold the session open")
 		precondition(!switchesOnRelease, "letting go of the modifier doesn't switch")
 	}
 

@@ -17,9 +17,9 @@ extension SwitcherController: KeyboardTapDelegate {
 		let key = KeyPress(
 			keyCode: CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode)),
 			flags: event.flags,
-			modifier: ownsKeyboard ? sessionModifier : settings.modifier)
+			modifier: ownsKeyboard ? session.modifier : settings.modifier)
 		precondition(
-			key.modifier == sessionModifier || !ownsKeyboard, "a session keeps its modifier")
+			key.modifier == session.modifier || !ownsKeyboard, "a session keeps its modifier")
 		precondition(ownsKeyboard || phase != .active, "an active session owns the keyboard")
 		switch type {
 		case .flagsChanged:
@@ -171,13 +171,13 @@ extension SwitcherController: KeyboardTapDelegate {
 	/// The session ends when the modifier is let go (not in confirm mode or with settings
 	/// open). A drag in progress holds it open until the drop.
 	var switchesOnRelease: Bool {
-		sessionMode == .onKeyRelease && !state.isShowingSettings
+		session.mode == .onKeyRelease && !state.isShowingSettings
 	}
 
 	/// The modifier's actual state, read from the event system rather than inferred from
 	/// the events the tap happened to see.
 	var modifierPhysicallyHeld: Bool {
-		CGEventSource.flagsState(.combinedSessionState).contains(sessionModifier.flag)
+		CGEventSource.flagsState(.combinedSessionState).contains(session.modifier.flag)
 	}
 
 	/// Tab with the initializer, optionally Shift, and no other primary modifier.

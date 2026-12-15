@@ -16,6 +16,11 @@ enum WindowEnumerator {
 		let zOrder: [CGWindowID: Int]
 		/// When reading began: a window used later may be missing from it.
 		let readAt: TimeInterval
+
+		/// The same reading, without the cards for apps that have no windows.
+		var withoutWindowless: Snapshot {
+			Snapshot(windows: windows.filter { !$0.isWindowless }, zOrder: zOrder, readAt: readAt)
+		}
 	}
 
 	/// The most windows with a title or an Accessibility element a session lists: far more
